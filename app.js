@@ -46,13 +46,17 @@ let query = '';
 let currentId = null;
 let selectedCardIdx = -1;
 
-const FOLDER_ICONS = ['📁'];
+const CAT_EMOJI = ['🙂','💼','💡','🛒','💰','🏠','❤️','🩺','✈️','📚','🎯','🎨','🍳','👨‍👩‍👧','🚗','🏋️','🎵','🌱','🧾','📈','🎁','⭐','🔧','🙏'];
+const CAT_COLORS = ['blue','purple','yellow','green','orange','red','teal','pink','grey'];
+let doneOpen = false;
 const COLORS = ['', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'grey'];
 const IST = { timeZone: 'Asia/Kolkata' };
 
 // ---------- Helpers ----------
 const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const liveNotes = () => Object.values(db.notes).filter(n => !n.deleted);
+const catOf = n => n?.folder && db.folders[n.folder] && !db.folders[n.folder].deleted ? db.folders[n.folder] : null;
+const catIcon = f => f.emoji || '📁';
 const liveFolders = () => Object.values(db.folders).filter(f => !f.deleted).sort((a, b) => a.name.localeCompare(b.name));
 const TAG_RE = /(^|[\s(])#([\p{L}\p{N}_-]{1,40})/gu;
 function tagsOf(n) {
@@ -105,7 +109,7 @@ function inline(s) {
   s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
   return s;
 }
-function renderMd(src) {
+function renderMd(src, opts = {}) {
   const lines = src.split('\n'); let html = '', i = 0, para = [];
   const flush = () => { if (para.length) { html += `<p>${para.map(inline).join('<br>')}</p>`; para = []; } };
   while (i < lines.length) {
@@ -116,14 +120,16 @@ function renderMd(src) {
     if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(l)) { flush(); html += '<hr>'; i++; continue; }
     if (/^>\s?/.test(l)) { flush(); const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, '')); html += `<blockquote>${buf.map(inline).join('<br>')}</blockquote>`; continue; }
     if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
-      flush(); const ordered = /^\s*\d+[.)]/.test(l); html += ordered ? '<ol>' : '<ul>';
+      flush(); const ordered = /^\s*\d+[.)]/.test(l); let main = '', done = '', nDone = 0;
       while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
         const t = lines[i].match(/^\s*[-*+] \[( |x|X)\] (.*)$/);
-        if (t) { const done = t[1] !== ' '; html += `<li class="task${done ? ' done' : ''}"><input type="checkbox" data-line="${i}"${done ? ' checked' : ''}><span>${inline(t[2])}</span></li>`; }
-        else html += `<li>${inline(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, ''))}</li>`;
+        if (t) { const d = t[1] !== ' '; const li = `<li class="task${d ? ' done' : ''}"><input type="checkbox" data-line="${i}"${d ? ' checked' : ''}><span>${inline(t[2])}</span></li>`; if (d && opts.fold) { done += li; nDone++; } else main += li; }
+        else main += `<li>${inline(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, ''))}</li>`;
         i++;
       }
-      html += ordered ? '</ol>' : '</ul>'; continue;
+      if (main) html += ordered ? `<ol>${main}</ol>` : `<ul>${main}</ul>`;
+      if (nDone) html += `<details class="done-group"${doneOpen ? ' open' : ''}><summary>✓ ${nDone} ticked item${nDone > 1 ? 's' : ''}</summary><ul>${done}</ul></details>`;
+      continue;
     }
     if (!l.trim()) { flush(); i++; continue; }
     para.push(l); i++;
@@ -137,17 +143,18 @@ function applyTheme() {
   const dark = cfg.theme === 'dark' || (cfg.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.accent = cfg.accent || 'tangerine';
+  document.documentElement.dataset.size = cfg.size || 'm';
   $$('meta[name="theme-color"]').forEach(m => m.content = dark ? '#16161a' : '#f7f5f0');
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 // ---------- Sidebar ----------
 function counts() {
-  const c = { all: 0, pinned: 0, tasks: 0, archive: 0, trash: 0, unfiled: 0, folders: {}, tags: {} };
+  const c = { all: 0, pinned: 0, tasks: 0, archive: 0, trash: 0, unfiled: 0, rem: 0, folders: {}, tags: {} };
   for (const n of liveNotes()) {
     if (n.trashed) { c.trash++; continue; }
     if (n.archived) { c.archive++; continue; }
-    c.all++; if (n.pinned) c.pinned++;
+    c.all++; if (n.pinned) c.pinned++; if (n.remindAt) c.rem++;
     if (tasksOf(n).some(t => !t.done)) c.tasks++;
     if (n.folder && db.folders[n.folder] && !db.folders[n.folder].deleted) c.folders[n.folder] = (c.folders[n.folder] || 0) + 1; else c.unfiled++;
     for (const t of tagsOf(n)) c.tags[t] = (c.tags[t] || 0) + 1;
@@ -156,12 +163,12 @@ function counts() {
 }
 function renderSidebar() {
   const c = counts();
-  const items = [['all', '🗒', 'All notes', c.all], ['pinned', '📌', 'Pinned', c.pinned], ['tasks', '☑', 'To-dos', c.tasks], ['unfiled', '📥', 'Unfiled', c.unfiled], ['archive', '🗄', 'Archive', c.archive], ['trash', '🗑', 'Trash', c.trash]];
+  const items = [['all', '🗒', 'All notes', c.all], ['pinned', '📌', 'Pinned', c.pinned], ['tasks', '☑', 'To-dos', c.tasks], ['reminders', '⏰', 'Reminders', c.rem], ['unfiled', '📥', 'No category', c.unfiled], ['archive', '🗄', 'Archive', c.archive], ['trash', '🗑', 'Trash', c.trash]];
   $('#navMain').innerHTML = items.map(([k, ico, label, n]) =>
     `<button data-kind="${k}" class="${view.kind === k ? 'active' : ''}"><span class="n-ico">${ico}</span>${label}<span class="n-count">${n || ''}</span></button>`).join('');
   $('#navFolders').innerHTML = liveFolders().map(f =>
-    `<button data-kind="folder" data-id="${f.id}" class="${view.kind === 'folder' && view.id === f.id ? 'active' : ''}"><span class="n-ico">📁</span>${esc(f.name)}<span class="n-count">${c.folders[f.id] || ''}</span></button>`).join('') ||
-    '<div class="muted small" style="padding:2px 10px">No folders yet</div>';
+    `<button data-kind="folder" data-id="${f.id}" class="${view.kind === 'folder' && view.id === f.id ? 'active' : ''}"><span class="n-ico">${catIcon(f)}</span>${esc(f.name)}<span class="n-count">${c.folders[f.id] || ''}</span></button>`).join('') ||
+    '<div class="muted small" style="padding:2px 10px">No categories yet</div>';
   const tags = Object.entries(c.tags).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   $('#navTags').innerHTML = tags.map(([t]) => `<button data-kind="tag" data-id="${esc(t)}" class="${view.kind === 'tag' && view.id === t ? 'active' : ''}">#${esc(t)}</button>`).join('') ||
     '<div class="muted small" style="padding:2px 4px">Type #word in a note</div>';
@@ -189,16 +196,69 @@ $('#navFolders').addEventListener('touchstart', e => {
 function folderMenu(id, x, y) {
   const f = db.folders[id];
   openMenu(x, y, [
-    { label: '✏️ Rename folder', fn: () => promptModal('Rename folder', f.name, name => { if (name.trim()) { f.name = name.trim(); f.updatedAt = now(); commit(); } }) },
-    { label: '🗑 Delete folder (keeps notes)', cls: 'danger', fn: () => {
+    { label: '✏️ Edit category', fn: () => categoryModal(f) },
+    { label: '🗑 Delete category (keeps notes)', cls: 'danger', fn: () => {
       for (const n of liveNotes()) if (n.folder === id) { n.folder = null; n.updatedAt = now(); }
-      f.deleted = true; f.updatedAt = now(); if (view.id === id) view = { kind: 'all', id: null }; commit(); toast('Folder deleted. Notes moved to Unfiled.'); } }
+      f.deleted = true; f.updatedAt = now(); if (view.id === id) view = { kind: 'all', id: null }; commit(); toast('Category deleted. Its notes are kept.'); } }
   ]);
 }
-$('#addFolder').onclick = () => promptModal('New folder', '', name => {
-  name = name.trim(); if (!name) return;
-  const f = { id: uid(), name, updatedAt: now() }; db.folders[f.id] = f; commit(); setView('folder', f.id);
+$('#addFolder').onclick = () => categoryModal(null, f => setView('folder', f.id));
+function categoryModal(orig, onDone) {
+  const isNew = !orig; const f = orig ? { ...orig } : { name: '', emoji: CAT_EMOJI[Math.floor(Math.random() * 12)], color: CAT_COLORS[Math.floor(Math.random() * 6)] };
+  openModal(isNew ? 'New category' : 'Edit category', `<div class="cat-preview" id="cPrev"></div>
+    <div class="field"><label for="cName">Name</label><input id="cName" maxlength="30" value="${esc(f.name)}" placeholder="e.g. Travel, Kids, Health" autocomplete="off"></div>
+    <label class="lbl">Icon</label><div class="emoji-grid" id="cEmo">${CAT_EMOJI.map(e => `<button data-e="${e}">${e}</button>`).join('')}</div>
+    <label class="lbl">Colour</label><div class="colors-row" id="cCol">${CAT_COLORS.map(c => `<button class="swatch c-${c}" data-c="${c}" aria-label="${c}"></button>`).join('')}</div>
+    <div class="row end"><button class="btn-secondary" id="cCancel">Cancel</button><button class="btn-primary" id="cSave">${isNew ? 'Create' : 'Save'}</button></div>`, b => {
+    const upd = () => {
+      $('#cPrev', b).innerHTML = `<span class="cat-chip big c-${f.color}">${f.emoji} ${esc($('#cName', b).value.trim() || 'Category')}</span>`;
+      $$('#cEmo button', b).forEach(x => x.classList.toggle('on', x.dataset.e === f.emoji));
+      $$('#cCol button', b).forEach(x => x.classList.toggle('cur', x.dataset.c === f.color));
+    };
+    upd(); setTimeout(() => $('#cName', b)?.focus(), 50);
+    $('#cName', b).oninput = upd;
+    $('#cEmo', b).onclick = e => { const x = e.target.closest('button'); if (x) { f.emoji = x.dataset.e; upd(); } };
+    $('#cCol', b).onclick = e => { const x = e.target.closest('button'); if (x) { f.color = x.dataset.c; upd(); } };
+    $('#cCancel', b).onclick = closeModal;
+    const save = () => {
+      const name = $('#cName', b).value.trim(); if (!name) { $('#cName', b).focus(); return; }
+      f.name = name; f.updatedAt = now(); if (isNew) f.id = uid();
+      db.folders[f.id] = { ...(db.folders[f.id] || {}), ...f }; closeModal(); commit(); fillFolderSel();
+      onDone && onDone(db.folders[f.id]);
+    };
+    $('#cSave', b).onclick = save; $('#cName', b).onkeydown = e => { if (e.key === 'Enter') save(); };
+  });
+}
+function seedCategories() {
+  if (cfg.seeded) return; cfg.seeded = true; saveCfg();
+  if (liveFolders().length) return;
+  [['cat-personal', 'Personal', '🙂', 'blue'], ['cat-work', 'Work', '💼', 'purple'], ['cat-ideas', 'Ideas', '💡', 'yellow'], ['cat-shopping', 'Shopping', '🛒', 'green'], ['cat-money', 'Money', '💰', 'teal']]
+    .forEach(([id, name, emoji, color]) => { if (!db.folders[id]) db.folders[id] = { id, name, emoji, color, updatedAt: 1 }; });
+  persist();
+}
+function renderCatBar() {
+  const bar = $('#catBar'); const show = !['trash', 'archive'].includes(view.kind) && !query;
+  bar.classList.toggle('hidden', !show); if (!show) return;
+  const c = counts();
+  bar.innerHTML = `<button class="cat-chip ${view.kind === 'all' ? 'on' : ''}" data-cat="">✨ All</button>` +
+    liveFolders().map(f => `<button class="cat-chip c-${f.color || 'grey'} ${view.kind === 'folder' && view.id === f.id ? 'on' : ''}" data-cat="${f.id}">${catIcon(f)} ${esc(f.name)}${c.folders[f.id] ? `<em>${c.folders[f.id]}</em>` : ''}</button>`).join('') +
+    `<button class="cat-chip add" data-cat="__new" title="New category" aria-label="New category">＋</button>`;
+}
+$('#catBar').addEventListener('click', e => {
+  const b = e.target.closest('[data-cat]'); if (!b) return;
+  const v = b.dataset.cat;
+  if (v === '__new') return categoryModal(null, f => setView('folder', f.id));
+  if (!v || (view.kind === 'folder' && view.id === v)) setView('all'); else setView('folder', v);
 });
+$('#catBar').addEventListener('contextmenu', e => { const b = e.target.closest('[data-cat]'); if (!b || !db.folders[b.dataset.cat]) return; e.preventDefault(); folderMenu(b.dataset.cat, e.clientX, e.clientY); });
+function catPicker(n, x, y) {
+  openMenu(x, y, [
+    ...liveFolders().map(f => ({ label: `${(n.folder === f.id ? '✓ ' : '')}${catIcon(f)} ${esc(f.name)}`, fn: () => { n.folder = f.id; touch(n); commit(); fillFolderSel(); toast(`Moved to ${f.name}`); } })),
+    { label: (catOf(n) ? '' : '✓ ') + '📥 No category', fn: () => { n.folder = null; touch(n); commit(); fillFolderSel(); } },
+    { sep: true },
+    { label: '＋ New category…', fn: () => categoryModal(null, f => { n.folder = f.id; touch(n); commit(); fillFolderSel(); }) }
+  ]);
+}
 
 // ---------- List ----------
 function filtered() {
@@ -210,11 +270,13 @@ function filtered() {
   if (k === 'folder') ns = ns.filter(n => n.folder === view.id);
   if (k === 'unfiled') ns = ns.filter(n => !n.folder || !db.folders[n.folder] || db.folders[n.folder].deleted);
   if (k === 'tag') ns = ns.filter(n => tagsOf(n).includes(view.id));
+  if (k === 'reminders') ns = ns.filter(n => n.remindAt);
   if (query) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     ns = ns.filter(n => { const hay = (n.title + '\n' + n.body + '\n' + (db.folders[n.folder]?.name || '')).toLowerCase(); return words.every(w => hay.includes(w)); });
   }
   const s = cfg.sort;
+  if (k === 'reminders') return ns.sort((a, b) => a.remindAt - b.remindAt);
   ns.sort((a, b) => s === 'title' ? displayTitle(a).localeCompare(displayTitle(b)) : s === 'created' ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt);
   return ns;
 }
@@ -242,37 +304,41 @@ function statsHtml() {
   return tile(ns.filter(n => !n.archived).length, 'notes') + tile(open, 'to-dos') + tile(week, 'this week') + tile(streak + '🔥', 'streak');
 }
 function cardHtml(n, i = 0) {
-  const tasks = tasksOf(n), tags = tagsOf(n);
+  const all = tasksOf(n), tags = tagsOf(n);
+  const tasks = [...all.filter(t => !t.done), ...all.filter(t => t.done)];
   const done = tasks.filter(t => t.done).length;
   const snip = plainSnippet(n);
   const taskList = tasks.length ? `<ul class="tasks">${tasks.slice(0, 4).map(t => `<li class="${t.done ? 'done' : ''}"><input type="checkbox" data-line="${t.line}"${t.done ? ' checked' : ''}${n.trashed ? ' disabled' : ''}><span>${hl(t.text.replace(/\*\*|~~|`/g, ''))}</span></li>`).join('')}${tasks.length > 4 ? `<li class="muted">+ ${tasks.length - 4} more</li>` : ''}</ul>` : '';
-  const folder = n.folder && db.folders[n.folder] && !db.folders[n.folder].deleted && view.kind !== 'folder' ? `<span>📁 ${esc(db.folders[n.folder].name)}</span>` : '';
+  const cf = catOf(n);
+  const folder = cf && view.kind !== 'folder' ? `<span class="cat-mini c-${cf.color || 'grey'}">${catIcon(cf)} ${esc(cf.name)}</span>` : '';
+  const rem = n.remindAt ? `<span class="rem ${n.remindAt <= now() ? 'late' : ''}">⏰ ${fmtRemind(n.remindAt)}${n.repeat ? ' ↻' : ''}</span>` : '';
   return `<div class="card ${n.color ? 'c-' + n.color : ''} ${n.id === currentId ? 'sel' : ''}" data-id="${n.id}" tabindex="0" style="--i:${Math.min(i, 12)}">
     ${n.pinned && !n.trashed ? '<span class="pin">📌</span>' : ''}
     <h3>${hl(displayTitle(n))}</h3>
     ${snip ? `<div class="snip">${hl(snip)}</div>` : ''}${taskList}
-    <div class="foot"><span>${fmtWhen(n.updatedAt)}</span>${folder}${tags.slice(0, 3).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}${tasks.length ? `<span class="prog"><span class="bar"><i style="width:${Math.round(done / tasks.length * 100)}%"></i></span>${done}/${tasks.length}</span>` : ''}</div>
+    <div class="foot">${rem}<span>${fmtWhen(n.updatedAt)}</span>${folder}${tags.slice(0, 3).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}${tasks.length ? `<span class="prog"><span class="bar"><i style="width:${Math.round(done / tasks.length * 100)}%"></i></span>${done}/${tasks.length}</span>` : ''}</div>
   </div>`;
 }
 function renderList() {
   const ns = filtered();
-  const titles = { all: 'All notes', pinned: 'Pinned', tasks: 'To-dos', archive: 'Archive', trash: 'Trash', unfiled: 'Unfiled' };
+  const titles = { all: 'All notes', pinned: 'Pinned', tasks: 'To-dos', archive: 'Archive', trash: 'Trash', unfiled: 'No category', reminders: 'Reminders' };
   const home = view.kind === 'all' && !query;
-  const kickers = { pinned: 'Smart list', tasks: 'Smart list', archive: 'Stored away', trash: 'Kept for 30 days', unfiled: 'Smart list', folder: 'Folder', tag: 'Tag', all: 'Search' };
+  const kickers = { reminders: 'Coming up', pinned: 'Smart list', tasks: 'Smart list', archive: 'Stored away', trash: 'Kept for 30 days', unfiled: 'Smart list', folder: 'Folder', tag: 'Tag', all: 'Search' };
   $('#hero').className = 'hero' + (home ? ' home' : '');
   $('#heroKicker').textContent = home ? todayShort() : (query ? `Results for “${query}”` : kickers[view.kind]);
-  $('#listTitle').textContent = home ? greeting() : view.kind === 'folder' ? (db.folders[view.id]?.name || 'Folder') : view.kind === 'tag' ? '#' + view.id : titles[view.kind];
+  $('#listTitle').textContent = home ? greeting() : view.kind === 'folder' ? (db.folders[view.id] ? catIcon(db.folders[view.id]) + ' ' + db.folders[view.id].name : 'Category') : view.kind === 'tag' ? '#' + view.id : titles[view.kind];
   $('#listCount').textContent = home ? '' : ns.length ? `${ns.length} note${ns.length > 1 ? 's' : ''}` : '';
   $('#stats').innerHTML = home ? statsHtml() : '';
   $('#capture').classList.toggle('hidden', view.kind === 'trash' || view.kind === 'archive');
   $$('#tabbar [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === view.kind));
   $('#emptyTrash').classList.toggle('hidden', !(view.kind === 'trash' && ns.length));
-  $('#quickBar').classList.toggle('hidden', view.kind === 'trash' || view.kind === 'archive');
+  $('#quickBar').classList.toggle('hidden', !home);
+  renderCatBar(); renderUpNext(home);
   const list = $('#notesList');
   list.className = 'notes ' + cfg.view;
   $('#viewBtn').textContent = cfg.view === 'grid' ? '≣' : '▦';
   let html = '';
-  const showGroups = !['pinned', 'trash', 'archive'].includes(view.kind) && !query;
+  const showGroups = !['pinned', 'trash', 'archive', 'reminders'].includes(view.kind) && !query;
   const pinned = showGroups ? ns.filter(n => n.pinned) : [];
   const rest = showGroups ? ns.filter(n => !n.pinned) : ns;
   let k = 0; const ch = n => cardHtml(n, k++);
@@ -285,12 +351,14 @@ function renderList() {
     : view.kind === 'trash' ? '<div class="big">🗑</div>Trash is empty. Deleted notes stay here for 30 days.'
     : view.kind === 'archive' ? '<div class="big">🗄</div>Nothing archived.'
     : view.kind === 'tasks' ? '<div class="big">✅</div>All to-dos done. Nice!'
+    : view.kind === 'reminders' ? '<div class="big">⏰</div>No reminders. Open a note and tap ⏰ to set one.'
     : '<div class="big">📝</div>No notes here yet. Tap ＋ to write one.';
 }
 $('#notesList').addEventListener('click', e => {
   const cb = e.target.closest('input[type=checkbox]');
   const card = e.target.closest('.card'); if (!card) return;
   if (cb) { e.stopPropagation(); toggleTask(card.dataset.id, +cb.dataset.line); if (cb.checked) burst(e.clientX, e.clientY); return; }
+  if (card.dataset.noclick) return;
   openNote(card.dataset.id);
 });
 $('#notesList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('card')) openNote(e.target.dataset.id); });
@@ -322,12 +390,12 @@ function purge(n) { // keep a tombstone so other devices delete it too
 // ---------- Notes CRUD ----------
 function newNote(opts = {}) {
   const t = now();
-  const n = { id: uid(), title: opts.title || '', body: opts.body || '', folder: view.kind === 'folder' ? view.id : null, pinned: false, archived: false, trashed: false, color: '', createdAt: t, updatedAt: t };
+  const n = { id: uid(), title: opts.title || '', body: opts.body || '', kind: opts.kind || '', folder: opts.folder !== undefined ? opts.folder : view.kind === 'folder' ? view.id : null, pinned: false, archived: false, trashed: false, color: '', createdAt: t, updatedAt: t };
   if (view.kind === 'tag' && !opts.body) n.body = '\n\n#' + view.id;
   db.notes[n.id] = n;
-  if (['archive', 'trash', 'pinned', 'tasks'].includes(view.kind) && !opts.keepView) view = { kind: 'all', id: null };
+  if (['archive', 'trash', 'pinned', 'tasks', 'reminders'].includes(view.kind) && !opts.keepView) view = { kind: 'all', id: null };
   commit(false);
-  openNote(n.id, { focus: opts.focus ?? 'title', cursor: opts.cursor, mode: 'edit' });
+  openNote(n.id, { focus: opts.focus ?? 'title', cursor: opts.cursor, mode: opts.mode || 'edit' });
   return n;
 }
 function touch(n) { n.updatedAt = now(); }
@@ -356,10 +424,14 @@ function noteMenu(id, x, y) {
       const s = e.target.closest('.swatch'); if (!s) return false; n.color = s.dataset.color; touch(n); commit(); applyEditorColor(); return true; } },
     { sep: true },
     { label: n.pinned ? '📌 Unpin' : '📌 Pin to top', fn: () => { n.pinned = !n.pinned; touch(n); commit(); updatePinBtn(); } },
-    { label: '📁 Move to folder…', fn: () => moveModal(n) },
+    { label: '🏷 Change category…', fn: () => catPicker(n, x, y) },
+    { label: n.remindAt ? '⏰ Change reminder…' : '⏰ Remind me…', fn: () => reminderModal(n) },
+    ...(tasksOf(n).length ? [
+      { label: '↺ Untick all items', fn: () => { n.body = n.body.replace(/^(\s*[-*+] )\[[xX]\]/gm, '$1[ ]'); touch(n); commit(); syncEditorBody(n); } },
+      { label: '🧹 Remove ticked items', fn: () => { const old = n.body; n.body = n.body.split('\n').filter(l => !/^\s*[-*+] \[[xX]\] /.test(l)).join('\n'); touch(n); commit(); syncEditorBody(n); toast('Ticked items removed', () => { n.body = old; touch(n); commit(); syncEditorBody(n); }); } }] : []),
     { label: n.archived ? '📤 Unarchive' : '🗄 Archive', fn: () => { n.archived = !n.archived; touch(n); commit(); toast(n.archived ? 'Archived' : 'Moved back to notes', () => { n.archived = !n.archived; touch(n); commit(); }); if (n.archived && currentId === id && isMobile()) closeEditor(); } },
     { label: '📄 Duplicate', fn: () => { const c = { ...n, id: uid(), title: (n.title || displayTitle(n)) + ' (copy)', createdAt: now(), updatedAt: now(), pinned: false }; db.notes[c.id] = c; commit(); openNote(c.id); } },
-    { label: '📤 Share or copy text', fn: () => shareNote(n) },
+    { label: '📤 Share…', fn: () => shareSheet(n) },
     { label: '⬇️ Download as .md', fn: () => download((displayTitle(n).replace(/[^\w\- ]+/g, '').trim() || 'note') + '.md', (n.title ? `# ${n.title}\n\n` : '') + n.body, 'text/markdown') },
     { sep: true },
     { label: '🗑 Move to trash', cls: 'danger', fn: () => trashNote(n) }
@@ -376,6 +448,7 @@ async function shareNote(n) {
   if (navigator.share) { try { await navigator.share({ title: displayTitle(n), text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(text); toast('Copied to clipboard'); } catch { toast('Could not copy'); }
 }
+function syncEditorBody(n) { if (n.id !== currentId) return; bodyIn.value = n.body; if (modeNow === 'read') renderPreview(); refreshEditorMeta(); }
 function moveModal(n) {
   const fs = liveFolders();
   openModal('Move to folder', `<div class="nav">${[{ id: '', name: 'No folder (Unfiled)' }, ...fs].map(f => `<button data-f="${f.id}" class="${(n.folder || '') === f.id ? 'active' : ''}"><span class="n-ico">${f.id ? '📁' : '📥'}</span>${esc(f.name)}</button>`).join('')}
@@ -428,18 +501,20 @@ function refreshEditorMeta() {
   const n = db.notes[currentId]; if (!n || n.deleted) return;
   const words = (n.title + ' ' + n.body).trim().split(/\s+/).filter(Boolean).length;
   $('#edMeta').textContent = `${n.trashed ? 'In trash · ' : n.archived ? 'Archived · ' : ''}Edited ${fmtFull(n.updatedAt)} · ${words} word${words === 1 ? '' : 's'}`;
-  $('#edTags').innerHTML = tagsOf(n).map(t => `<span>#${esc(t)}</span>`).join('');
+  $('#edTags').innerHTML = (n.remindAt ? `<button class="rem-pill ${n.remindAt <= now() ? 'late' : ''}">⏰ ${fmtRemind(n.remindAt)}${n.repeat ? ' · ' + n.repeat : ''}</button>` : '') + tagsOf(n).map(t => `<span>#${esc(t)}</span>`).join('');
 }
 function fillFolderSel() {
   const n = db.notes[currentId]; if (!n) return;
-  $('#folderSel').innerHTML = `<option value="">📥 No folder</option>` + liveFolders().map(f => `<option value="${f.id}">📁 ${esc(f.name)}</option>`).join('') + `<option value="__new">＋ New folder…</option>`;
-  $('#folderSel').value = n.folder && db.folders[n.folder] && !db.folders[n.folder].deleted ? n.folder : '';
+  const f = catOf(n); const b = $('#catBtn');
+  b.className = 'cat-btn' + (f ? ' c-' + (f.color || 'grey') : '');
+  b.innerHTML = f ? `${catIcon(f)} ${esc(f.name)} <span class="caret">▾</span>` : `🏷 Category <span class="caret">▾</span>`;
+  updateRemBtn();
 }
-$('#folderSel').onchange = e => {
-  const n = db.notes[currentId]; const v = e.target.value;
-  if (v === '__new') { fillFolderSel(); return promptModal('New folder', '', name => { if (!name.trim()) return; const f = { id: uid(), name: name.trim(), updatedAt: now() }; db.folders[f.id] = f; n.folder = f.id; touch(n); commit(); fillFolderSel(); }); }
-  n.folder = v || null; touch(n); commit();
-};
+$('#catBtn').onclick = e => { const n = db.notes[currentId]; if (!n || n.trashed) return; const r = e.currentTarget.getBoundingClientRect(); catPicker(n, r.left, r.bottom + 6); };
+$('#remBtn').onclick = () => { const n = db.notes[currentId]; if (n && !n.trashed) reminderModal(n); };
+$('#shareBtn').onclick = () => { const n = db.notes[currentId]; if (n) shareSheet(n); };
+function updateRemBtn() { const n = db.notes[currentId]; $('#remBtn').classList.toggle('on', !!n?.remindAt); }
+$('#edTags').addEventListener('click', e => { if (e.target.closest('.rem-pill')) reminderModal(db.notes[currentId]); });
 function updatePinBtn() { const n = db.notes[currentId]; $('#pinBtn').classList.toggle('on', !!n?.pinned); }
 $('#pinBtn').onclick = () => { const n = db.notes[currentId]; if (!n || n.trashed) return; n.pinned = !n.pinned; touch(n); commit(); updatePinBtn(); toast(n.pinned ? 'Pinned' : 'Unpinned'); };
 $('#moreBtn').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); noteMenu(currentId, r.right - 220, r.bottom + 4); };
@@ -456,7 +531,7 @@ function onEdit() {
   saveTimer = setTimeout(() => { persist(); renderList(); renderSidebar(); refreshEditorMeta(); scheduleSync(); }, 350);
 }
 titleIn.addEventListener('input', onEdit);
-titleIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); setMode('edit'); bodyIn.focus(); bodyIn.setSelectionRange(0, 0); } });
+titleIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (modeNow === 'read' && $('#addItem')) { $('#addItem').focus(); return; } setMode('edit'); bodyIn.focus(); bodyIn.setSelectionRange(0, 0); } });
 bodyIn.addEventListener('input', () => { autoGrow(); onEdit(); });
 function autoGrow() { bodyIn.style.height = 'auto'; bodyIn.style.height = Math.max(bodyIn.scrollHeight, window.innerHeight * 0.5) + 'px'; }
 window.addEventListener('resize', () => currentId && autoGrow());
@@ -529,15 +604,38 @@ function setMode(m, remember = true) {
   if (remember) { cfg.mode = m; saveCfg(); }
   const read = m === 'read';
   bodyIn.classList.toggle('hidden', read); preview.classList.toggle('hidden', !read);
+  $('#editor').classList.toggle('reading', read);
   $('#modeBtn').textContent = read ? '✏️' : '👁';
   $('#modeBtn').title = read ? 'Edit (Ctrl E)' : 'Read view (Ctrl E)';
   if (read) renderPreview(); else autoGrow();
   modeNow = m;
 }
 let modeNow = 'edit';
-function renderPreview() { const n = db.notes[currentId]; if (n) preview.innerHTML = renderMd(n.body); }
+function renderPreview() {
+  const n = db.notes[currentId]; if (!n) return;
+  const isList = n.kind === 'list' || tasksOf(n).length > 0;
+  let html = (n.body.trim() || !isList) ? renderMd(n.body, { fold: true }) : '';
+  if (isList && !n.trashed) html += `<div class="add-item"><span class="add-plus">＋</span><input id="addItem" placeholder="Add a to-do…" enterkeyhint="done" autocomplete="off"><button class="add-mic" id="addMic" title="Speak items" aria-label="Speak items">🎙</button></div>`;
+  preview.innerHTML = html;
+  const d = $('.done-group', preview); if (d) d.addEventListener('toggle', () => { doneOpen = d.open; });
+}
+function addItem(text) {
+  const n = db.notes[currentId]; if (!n) return;
+  const lines = n.body ? n.body.split('\n') : []; const ts = tasksOf(n); const line = '- [ ] ' + text;
+  if (ts.length) lines.splice(ts[ts.length - 1].line + 1, 0, line);
+  else { while (lines.length && !lines[lines.length - 1].trim()) lines.pop(); lines.push(line); }
+  n.body = lines.join('\n'); touch(n); bodyIn.value = n.body; persist();
+  renderPreview(); renderList(); renderSidebar(); refreshEditorMeta(); scheduleSync();
+  $('#addItem')?.focus();
+}
+preview.addEventListener('keydown', e => {
+  if (e.target.id !== 'addItem' || e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault(); const v = e.target.value.trim(); if (v) addItem(v);
+});
 $('#modeBtn').onclick = () => { const n = db.notes[currentId]; if (n?.trashed) return; setMode(modeNow === 'read' ? 'edit' : 'read'); if (modeNow === 'edit') bodyIn.focus(); };
 preview.addEventListener('click', e => {
+  if (e.target.closest('#addMic')) { listVoice(); return; }
+  if (e.target.closest('.add-item, summary')) return;
   const cb = e.target.closest('input[type=checkbox]');
   if (cb) { toggleTask(currentId, +cb.dataset.line); if (cb.checked) burst(e.clientX, e.clientY); return; }
   const tag = e.target.closest('.tag'); if (tag) { setView('tag', tag.dataset.tag); if (isMobile()) closeEditor(); return; }
@@ -546,6 +644,205 @@ preview.addEventListener('click', e => {
   if (db.notes[currentId]?.trashed) return;
   setMode('edit'); bodyIn.focus();
 });
+
+// ---------- Reminders ----------
+function fmtRemind(t) {
+  const d = new Date(t), today = new Date();
+  const tm = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - day0) / 864e5);
+  if (diff === 0) return 'Today ' + tm; if (diff === 1) return 'Tomorrow ' + tm; if (diff === -1) return 'Yesterday ' + tm;
+  if (diff > 1 && diff < 7) return d.toLocaleDateString('en-IN', { weekday: 'short' }) + ' ' + tm;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + tm;
+}
+function quickPicks() {
+  const n = new Date(), h = n.getHours();
+  const at = (off, hh) => new Date(n.getFullYear(), n.getMonth(), n.getDate() + off, hh, 0).getTime();
+  const out = [['⏱', 'In 1 hour', now() + 36e5]];
+  if (h < 17) out.push(['🌆', 'This evening', at(0, 18)]); else if (h < 20) out.push(['🌙', 'Tonight', at(0, 21)]);
+  out.push(['☀️', 'Tomorrow', at(1, 9)], ['🌇', 'Tomorrow eve', at(1, 18)]);
+  const toSat = (6 - n.getDay() + 7) % 7 || 7; out.push(['🏖', 'Weekend', at(toSat, 10)]);
+  const toMon = (1 - n.getDay() + 7) % 7 || 7; out.push(['📅', 'Next week', at(toMon, 9)]);
+  return out;
+}
+const toLocalInput = t => new Date(t - new Date(t).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+function reminderModal(n) {
+  if (!n) return;
+  const cur = n.remindAt || null; let repeat = n.repeat || '';
+  openModal('⏰ Remind me', `
+    ${cur ? `<div class="note-box">Set for <b>${fmtRemind(cur)}</b>${n.repeat ? ' · repeats ' + n.repeat : ''}</div>` : `<p class="muted small" style="margin-top:0">${esc(displayTitle(n))}</p>`}
+    <div class="picks" id="rPicks">${quickPicks().map(([i, l, t]) => `<button data-t="${t}"><span class="p-ico">${i}</span><b>${l}</b><small>${fmtRemind(t).replace(/^(Today|Tomorrow) /, '')}</small></button>`).join('')}</div>
+    <label class="lbl">Repeat</label>
+    <div class="seg" id="rRep">${[['', 'Once'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']].map(([v, l]) => `<button data-r="${v}" class="${repeat === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="field"><label for="rWhen">Or pick a date and time</label><input type="datetime-local" id="rWhen" value="${toLocalInput(cur || now() + 36e5)}"></div>
+    <div class="row end">${cur ? '<button class="btn-secondary" id="rDel">Remove</button>' : ''}<button class="btn-primary" id="rSave">Set reminder</button></div>
+    <p class="muted small">The app alerts you on this device, and syncs the reminder to your other devices. For an alert even when the app is closed, also add it to Google Calendar.</p>`, b => {
+    const setRem = t => {
+      if (t < now() - 6e4) { toast('That time has already passed'); return; }
+      n.remindAt = t; n.repeat = repeat; n.remindFiredAt = null; touch(n); commit(); fillFolderSel(); refreshEditorMeta(); closeModal(); askNotify();
+      toast('⏰ ' + fmtRemind(t), null, ['Add to Calendar', () => window.open(gcalUrl(n), '_blank', 'noopener')]);
+    };
+    $('#rPicks', b).onclick = e => { const x = e.target.closest('button'); if (x) setRem(+x.dataset.t); };
+    $('#rRep', b).onclick = e => { const x = e.target.closest('button'); if (!x) return; repeat = x.dataset.r; $$('#rRep button', b).forEach(y => y.classList.toggle('on', y === x)); };
+    $('#rSave', b).onclick = () => { const t = new Date($('#rWhen', b).value).getTime(); if (!t) { toast('Pick a date and time'); return; } setRem(t); };
+    const del = $('#rDel', b); if (del) del.onclick = () => { n.remindAt = null; n.repeat = ''; touch(n); commit(); fillFolderSel(); refreshEditorMeta(); closeModal(); toast('Reminder removed'); };
+  });
+}
+function gcalUrl(n) {
+  const f = t => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const p = new URLSearchParams({ action: 'TEMPLATE', text: displayTitle(n), dates: f(n.remindAt) + '/' + f(n.remindAt + 30 * 6e4), details: 'Reminder from Mehitha Notes' });
+  if (n.repeat) p.set('recur', 'RRULE:FREQ=' + n.repeat.toUpperCase());
+  return 'https://calendar.google.com/calendar/render?' + p;
+}
+function askNotify() { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); }
+function nextRepeat(t, r) { const d = new Date(t); do { if (r === 'daily') d.setDate(d.getDate() + 1); else if (r === 'weekly') d.setDate(d.getDate() + 7); else d.setMonth(d.getMonth() + 1); } while (d.getTime() <= now()); return d.getTime(); }
+async function fireReminder(n) {
+  const title = '⏰ ' + displayTitle(n), body = plainSnippet(n).slice(0, 140) || 'Reminder';
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) await reg.showNotification(title, { body, tag: n.id, icon: 'icon-192.png', badge: 'icon-192.png', data: { id: n.id }, requireInteraction: true, vibrate: [200, 100, 200] }); else new Notification(title, { body, tag: n.id }); } catch {}
+  }
+  if (document.visibilityState === 'visible') toast(title, null, ['Open', () => openNote(n.id)]);
+  try { navigator.vibrate?.([200, 100, 200]); } catch {}
+}
+function checkReminders() {
+  let changed = false;
+  for (const n of liveNotes()) {
+    if (!n.remindAt || n.trashed) continue;
+    if (n.remindAt <= now() && n.remindFiredAt !== n.remindAt) {
+      n.remindFiredAt = n.remindAt; fireReminder(n);
+      if (n.repeat) n.remindAt = nextRepeat(n.remindAt, n.repeat);
+      touch(n); changed = true;
+    }
+  }
+  if (changed) commit();
+  const late = liveNotes().filter(n => n.remindAt && n.remindAt <= now() && !n.trashed).length;
+  try { late ? navigator.setAppBadge?.(late) : navigator.clearAppBadge?.(); } catch {}
+}
+function doneReminder(n) { if (n.repeat) n.remindAt = nextRepeat(now(), n.repeat); else { n.remindAt = null; n.repeat = ''; } touch(n); commit(); fillFolderSel(); toast('Done 🎉'); }
+function renderUpNext(home) {
+  const box = $('#upNext');
+  const soon = home ? liveNotes().filter(n => n.remindAt && !n.trashed && !n.archived && n.remindAt <= now() + 864e5).sort((a, b) => a.remindAt - b.remindAt).slice(0, 4) : [];
+  box.classList.toggle('hidden', !soon.length); if (!soon.length) return;
+  box.innerHTML = `<div class="up-head"><span>⏰ Up next</span><button class="link-btn" data-all>See all</button></div>` + soon.map(n =>
+    `<div class="up-row ${n.remindAt <= now() ? 'late' : ''}" data-id="${n.id}"><span class="up-time">${n.remindAt <= now() ? 'Due · ' : ''}${fmtRemind(n.remindAt)}</span><span class="up-title">${esc(displayTitle(n))}</span><button class="up-done" data-done title="Mark done" aria-label="Mark done">✓</button></div>`).join('');
+}
+$('#upNext').addEventListener('click', e => {
+  if (e.target.closest('[data-all]')) return setView('reminders');
+  const row = e.target.closest('.up-row'); if (!row) return;
+  const n = db.notes[row.dataset.id];
+  if (e.target.closest('[data-done]')) { burst(e.clientX, e.clientY); doneReminder(n); return; }
+  openNote(n.id);
+});
+setInterval(checkReminders, 15000);
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.open && db.notes[e.data.open]) openNote(e.data.open); });
+
+// ---------- Sharing ----------
+function shareText(n) {
+  const body = n.body.replace(/^(\s*)[-*+] \[[xX]\] /gm, '$1☑ ').replace(/^(\s*)[-*+] \[ \] /gm, '$1☐ ').replace(/^#{1,6}\s+/gm, '').replace(/\*\*([^*]+)\*\*/g, '*$1*').trim();
+  return (n.title.trim() ? n.title.trim() + '\n\n' : '') + body;
+}
+async function packNote(n) {
+  const json = JSON.stringify({ t: n.title, b: n.body, c: n.color || '' });
+  let bytes;
+  if (window.CompressionStream) bytes = new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  else bytes = new TextEncoder().encode(json);
+  let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return (window.CompressionStream ? 'z' : 'j') + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function unpackNote(s) {
+  const kind = s[0]; const u = Uint8Array.from(atob(s.slice(1).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const text = kind === 'z' ? await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text() : new TextDecoder().decode(u);
+  return JSON.parse(text);
+}
+function shareSheet(n) {
+  const opts = [['wa', '💬', 'WhatsApp'], ['img', '🖼', 'As a picture'], ['link', '🔗', 'Share a link'], ['copy', '📋', 'Copy text'], ['mail', '✉️', 'Email'], ['more', '📤', 'More apps']];
+  openModal('Share note', `<p class="muted small" style="margin-top:0">${esc(displayTitle(n))}</p><div class="share-grid">${opts.map(([k, i, l]) => `<button data-s="${k}"><span>${i}</span>${l}</button>`).join('')}</div>
+    <p class="muted small">A link opens a read-only copy of this note that the other person can save to their own Mehitha Notes. Your other notes stay private.</p>`, b => {
+    $('.share-grid', b).onclick = async e => {
+      const k = e.target.closest('button')?.dataset.s; if (!k) return;
+      const text = shareText(n);
+      if (k === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+      else if (k === 'mail') location.href = 'mailto:?subject=' + encodeURIComponent(displayTitle(n)) + '&body=' + encodeURIComponent(text);
+      else if (k === 'copy') { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy'); } }
+      else if (k === 'more') { if (navigator.share) { try { await navigator.share({ title: displayTitle(n), text }); } catch {} } else { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch {} } }
+      else if (k === 'link') {
+        const url = location.origin + location.pathname + '#s=' + await packNote(n);
+        if (url.length > 8000) { toast('This note is too long for a link. Share it as text or a picture.'); return; }
+        if (navigator.share) { try { await navigator.share({ title: displayTitle(n), text: '📝 ' + displayTitle(n), url }); closeModal(); return; } catch (err) { if (err.name === 'AbortError') return; } }
+        try { await navigator.clipboard.writeText(url); closeModal(); toast('Link copied. Paste it in any chat.'); } catch { toast('Could not copy'); }
+      }
+      else if (k === 'img') shareImage(n);
+      if (k !== 'link' && k !== 'img') closeModal();
+    };
+  });
+}
+async function shareImage(n) {
+  try { await document.fonts.ready; } catch {}
+  const W = 1080, P = 90, inner = W - P * 2 - 80;
+  const cs = getComputedStyle(document.documentElement); const a1 = cs.getPropertyValue('--a1').trim() || '#ea6a2a', a2 = cs.getPropertyValue('--a2').trim() || '#f7a440';
+  const tint = { red: '#ffe3df', orange: '#ffe8d0', yellow: '#fff3c4', green: '#dff3d8', teal: '#d3f1ec', blue: '#dbe8ff', purple: '#ebe0ff', pink: '#ffe0ef', grey: '#ecebe7' }[n.color] || '#ffffff';
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  const wrap = (txt, font, max) => { x.font = font; const out = []; for (const para of txt.split('\n')) { let line = ''; for (const w of para.split(/(\s+)/)) { const t = line + w; if (x.measureText(t).width > max && line.trim()) { out.push(line.trimEnd()); line = w.trimStart(); } else line = t; } out.push(line); } return out; };
+  const titleFont = '700 64px Fraunces, Georgia, serif', bodyFont = '500 38px Jakarta, system-ui, sans-serif';
+  const titleLines = wrap(displayTitle(n), titleFont, inner);
+  const rows = []; let lines = n.body.replace(/^#{1,6}\s+/gm, '').replace(/\*\*|__|~~|`/g, '').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (!n.title.trim()) { const i = lines.findIndex(l => l.trim()); if (i >= 0) lines.splice(i, 1); }
+  for (const l of lines.slice(0, 60)) { const m = l.match(/^\s*[-*+] \[( |x|X)\] (.*)$/); if (m) wrap(m[2], bodyFont, inner - 70).forEach((t, j) => rows.push({ t, box: j === 0 ? (m[1] === ' ' ? 'o' : 'x') : '', indent: 70 })); else wrap(l.replace(/^\s*[-*+] /, '• '), bodyFont, inner).forEach(t => rows.push({ t, indent: 0 })); }
+  const H = Math.min(4000, P * 2 + 80 + titleLines.length * 78 + 30 + rows.length * 58 + 120);
+  c.width = W; c.height = H;
+  const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, a1); g.addColorStop(1, a2); x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
+  x.shadowColor = 'rgba(0,0,0,.25)'; x.shadowBlur = 40; x.shadowOffsetY = 16; x.fillStyle = tint; rr(P, P, W - P * 2, H - P * 2 - 60, 48); x.fill(); x.shadowColor = 'transparent';
+  let y = P + 40 + 64; x.fillStyle = '#1d1a16'; x.font = titleFont; titleLines.forEach(t => { x.fillText(t, P + 40, y); y += 78; }); y += 20;
+  x.font = bodyFont;
+  for (const r of rows) {
+    if (r.box) { x.lineWidth = 4; x.strokeStyle = r.box === 'x' ? a1 : '#b9b0a2'; rr(P + 40, y - 34, 40, 40, 10); if (r.box === 'x') { x.fillStyle = a1; x.fill(); x.strokeStyle = '#fff'; x.beginPath(); x.moveTo(P + 50, y - 14); x.lineTo(P + 58, y - 5); x.lineTo(P + 72, y - 25); x.stroke(); } else x.stroke(); }
+    x.fillStyle = r.box === 'x' ? '#8b8478' : '#2a2620'; x.fillText(r.t, P + 40 + r.indent, y);
+    if (r.box === 'x') { const w = x.measureText(r.t).width; x.fillRect(P + 40 + r.indent, y - 13, w, 3); }
+    y += 58;
+  }
+  x.fillStyle = 'rgba(255,255,255,.95)'; x.font = '700 30px Jakarta, system-ui, sans-serif'; x.fillText('📝 Mehitha Notes', P, H - P + 10);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  const file = new File([blob], (displayTitle(n).replace(/[^\w\- ]+/g, '').trim() || 'note') + '.png', { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: displayTitle(n) }); closeModal(); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  toast('Picture saved'); closeModal();
+}
+async function openSharedFromHash() {
+  const m = location.hash.match(/#s=([\w-]+)/); if (!m) return;
+  history.replaceState(null, '', location.pathname);
+  let d; try { d = await unpackNote(m[1]); } catch { toast('That shared note link is broken'); return; }
+  openModal('📝 Shared with you', `<div class="shared-note ${d.c ? 'c-' + d.c : ''}"><h2>${esc(d.t || 'Untitled')}</h2><div class="preview">${renderMd(d.b || '')}</div></div>
+    <div class="row end"><button class="btn-secondary" id="shClose">Close</button><button class="btn-primary" id="shSave">Save to my notes</button></div>`, b => {
+    $$('input[type=checkbox]', b).forEach(i => i.disabled = true);
+    $('#shClose', b).onclick = closeModal;
+    $('#shSave', b).onclick = () => { closeModal(); newNote({ title: d.t || '', body: d.b || '', mode: 'read', focus: null }); const n = db.notes[currentId]; if (n) { n.color = d.c || ''; persist(); applyEditorColor(); renderList(); } toast('Saved to your notes'); };
+  });
+}
+
+// ---------- Swipe a card (phone): left = archive, right = pin ----------
+(() => {
+  let sx = 0, sy = 0, card = null, dx = 0, horiz = null;
+  const list = $('#notesList');
+  list.addEventListener('touchstart', e => { const c = e.target.closest('.card'); if (!c || e.target.closest('input')) return; card = c; sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; horiz = null; }, { passive: true });
+  list.addEventListener('touchmove', e => {
+    if (!card) return; const t = e.touches[0]; dx = t.clientX - sx; const dy = t.clientY - sy;
+    if (horiz === null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) horiz = Math.abs(dx) > Math.abs(dy) * 1.4;
+    if (!horiz) return;
+    card.style.transition = 'none'; card.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`; card.style.opacity = String(Math.max(.35, 1 - Math.abs(dx) / 300));
+    card.dataset.swipe = dx < -60 ? 'archive' : dx > 60 ? 'pin' : '';
+  }, { passive: true });
+  list.addEventListener('touchend', () => {
+    if (!card) return; const c = card; card = null;
+    c.style.transition = ''; c.style.transform = ''; c.style.opacity = '';
+    if (!horiz || Math.abs(dx) < 90) return;
+    const n = db.notes[c.dataset.id]; if (!n || n.trashed) return;
+    c.dataset.noclick = '1'; setTimeout(() => delete c.dataset.noclick, 400);
+    if (dx < 0) { n.archived = !n.archived; touch(n); commit(); toast(n.archived ? 'Archived' : 'Unarchived', () => { n.archived = !n.archived; touch(n); commit(); }); }
+    else { n.pinned = !n.pinned; touch(n); commit(); toast(n.pinned ? '📌 Pinned' : 'Unpinned'); }
+  });
+})();
 
 // little celebration when a to-do is ticked
 function burst(x, y) {
@@ -601,6 +898,19 @@ function insertSpoken(text) {
   if (atSentenceStart && /^[a-z]/.test(text)) text = text[0].toUpperCase() + text.slice(1);
   setRange(s, s, (needSpace ? ' ' : '') + text);
 }
+function listVoice() {
+  if (!SR) { toast('Voice typing needs Chrome or Edge.'); return; }
+  if (voiceOn) { stopVoice(); return; }
+  voiceOn = true; $('#voiceBar').classList.remove('hidden'); $('#voiceText').textContent = 'Say each item, pause between them…';
+  const run = () => {
+    rec = new SR(); rec.lang = cfg.lang || 'en-IN'; rec.interimResults = true; rec.continuous = !isAndroid;
+    rec.onresult = ev => { let interim = ''; for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; if (r.isFinal) { r[0].transcript.split(/\s*(?:\bnext item\b|\bnext\b|,)\s*/i).map(x => x.trim()).filter(Boolean).forEach(x => addItem(x[0].toUpperCase() + x.slice(1))); } else interim += r[0].transcript; } $('#voiceText').textContent = interim || 'Listening…'; };
+    rec.onerror = ev => { if (/not-allowed|network/.test(ev.error)) { toast('Voice typing is not available right now'); stopVoice(); } };
+    rec.onend = () => { if (voiceOn) { try { run(); } catch { stopVoice(); } } };
+    try { rec.start(); } catch {}
+  };
+  run();
+}
 function stopVoice() {
   if (!voiceOn && !rec) return;
   voiceOn = false; try { rec && rec.stop(); } catch {} rec = null;
@@ -618,11 +928,12 @@ function todayNote() {
   newNote({ title, body, focus: 'body', cursor: body.indexOf('- [ ] ') + 6 });
 }
 $('#qTodayBtn').onclick = todayNote;
-$('#qListBtn').onclick = () => { newNote({ body: '- [ ] ', focus: 'title' }); };
+$('#qListBtn').onclick = () => { newNote({ kind: 'list', mode: 'read', focus: 'title' }); };
+$('#qRemBtn').onclick = () => { const n = newNote({ focus: 'title' }); setTimeout(() => reminderModal(n), 120); };
 const voiceNote = () => { newNote({ focus: 'body' }); setTimeout(startVoice, 150); };
 $('#qVoiceBtn').onclick = voiceNote;
 $('#capMic').onclick = voiceNote;
-$('#qIdeaBtn').onclick = () => newNote({ title: '💡 ', body: '**The idea in one line:** \n\n## Why it could work\n- \n\n## Risks\n- \n\n## Next steps\n- [ ] \n\n#idea', focus: 'title' });
+$('#qIdeaBtn').onclick = () => newNote({ folder: db.folders['cat-ideas'] && !db.folders['cat-ideas'].deleted ? 'cat-ideas' : undefined, title: '💡 ', body: '**The idea in one line:** \n\n## Why it could work\n- \n\n## Risks\n- \n\n## Next steps\n- [ ] \n\n#idea', focus: 'title' });
 $('#qMeetBtn').onclick = () => newNote({ title: 'Meeting · ' + new Date().toLocaleDateString('en-IN', { ...IST, day: 'numeric', month: 'short' }), body: '**With:** \n\n## Notes\n- \n\n## Decisions\n- \n\n## Action items\n- [ ] \n\n#meeting', focus: 'body', cursor: 10 });
 $('#capIn').addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
@@ -827,7 +1138,7 @@ function afterRemoteChange(editingBefore) {
   }
 }
 window.addEventListener('online', () => scheduleSync(500));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); else if (syncCfg) { persist(); syncNow(false); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { scheduleSync(300); checkReminders(); renderList(); } else if (syncCfg) { persist(); syncNow(false); } });
 setInterval(() => { if (document.visibilityState === 'visible') syncNow(false); }, 45000);
 setInterval(() => { if (syncCfg && !syncing) syncLabel(); }, 30000);
 
@@ -910,6 +1221,8 @@ function openSettings(section) {
     <div class="seg" id="sTheme">${['system', 'light', 'dark'].map(t => `<button data-t="${t}" class="${cfg.theme === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
     <h3>Accent colour</h3>
     <div class="accents" id="sAccent">${[['tangerine', 'Tangerine'], ['ocean', 'Ocean'], ['forest', 'Forest'], ['grape', 'Grape'], ['rose', 'Rose'], ['ink', 'Ink']].map(([k, l]) => `<button data-a="${k}" class="acc acc-${k} ${(cfg.accent || 'tangerine') === k ? 'on' : ''}" title="${l}" aria-label="${l}"></button>`).join('')}</div>
+    <h3>Text size</h3>
+    <div class="seg" id="sSize">${[['s', 'Small'], ['m', 'Medium'], ['l', 'Large'], ['xl', 'Extra large']].map(([k, l]) => `<button data-z="${k}" class="${(cfg.size || 'm') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <h3>Voice typing language</h3>
     <div class="field"><select id="sLang">${[['en-IN', 'English (India)'], ['hi-IN', 'Hindi'], ['kn-IN', 'Kannada'], ['mr-IN', 'Marathi'], ['te-IN', 'Telugu'], ['ta-IN', 'Tamil'], ['en-US', 'English (US)'], ['en-GB', 'English (UK)']].map(([v, l]) => `<option value="${v}" ${cfg.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <p class="muted small">Say “new line”, “full stop”, “comma”, or “next item” (adds a checklist item) while dictating.</p>
@@ -921,6 +1234,7 @@ function openSettings(section) {
   `, b => {
     $('#sTheme', b).onclick = e => { const t = e.target.closest('button')?.dataset.t; if (!t) return; cfg.theme = t; saveCfg(); applyTheme(); $$('#sTheme button', b).forEach(x => x.classList.toggle('on', x.dataset.t === t)); };
     $('#sAccent', b).onclick = e => { const a = e.target.closest('button')?.dataset.a; if (!a) return; cfg.accent = a; saveCfg(); applyTheme(); $$('#sAccent button', b).forEach(x => x.classList.toggle('on', x.dataset.a === a)); };
+    $('#sSize', b).onclick = e => { const z = e.target.closest('button')?.dataset.z; if (!z) return; cfg.size = z; saveCfg(); applyTheme(); $$('#sSize button', b).forEach(x => x.classList.toggle('on', x.dataset.z === z)); };
     $('#sLang', b).onchange = e => { cfg.lang = e.target.value; saveCfg(); };
     const inst = $('#sInstall', b);
     if (inst) inst.onclick = async () => { if (installEvt) { installEvt.prompt(); await installEvt.userChoice; installEvt = null; closeModal(); } else toast('Use the browser menu → “Install app” or “Add to Home screen”.'); };
@@ -955,8 +1269,9 @@ function guessRepo() { return 'sharanuvl1-png/mehitha-notes-data'; }
 // ---------- Boot ----------
 applyTheme();
 cleanup(); persist();
+seedCategories();
 renderSidebar(); renderList(); syncLabel();
-readLinkFromHash();
+readLinkFromHash(); openSharedFromHash(); checkReminders();
 if (syncCfg) syncNow(false);
 // Share target / shortcuts: ?new=1, ?voice=1, ?today=1, ?text=...
 (() => {
@@ -964,6 +1279,7 @@ if (syncCfg) syncNow(false);
   if ([...p.keys()].length) history.replaceState(null, '', location.pathname + location.hash);
   const shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean);
   if (shared.length) newNote({ title: p.get('title') || '', body: [p.get('text'), p.get('url')].filter(Boolean).join('\n'), focus: 'body' });
+  else if (p.get('note') && db.notes[p.get('note')]) openNote(p.get('note'));
   else if (p.has('voice')) voiceNote();
   else if (p.has('today')) todayNote();
   else if (p.has('new')) newNote();
