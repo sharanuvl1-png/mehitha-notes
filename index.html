@@ -53,6 +53,7 @@
     <section class="hero" id="hero">
       <div class="hero-bg" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="hero-top">
+        <span id="heroPic" class="hero-pic"></span>
         <div>
           <p class="hero-kicker" id="heroKicker"></p>
           <h1 id="listTitle">All notes</h1>
@@ -65,17 +66,19 @@
     <div class="capture" id="capture">
       <span class="cap-ico">✦</span>
       <input id="capIn" placeholder="Capture a thought… press Enter" autocomplete="off" enterkeyhint="done" aria-label="Quick note">
-      <button class="cap-btn" id="capMic" title="Speak a note" aria-label="Speak a note">🎙</button>
+      <button class="cap-btn" id="capCam" title="Photo note" aria-label="Photo note">📷</button>
+      <button class="cap-btn" id="capMic" title="Voice note" aria-label="Voice note">🎙</button>
     </div>
     <div class="up-next hidden" id="upNext"></div>
     <div class="cat-bar" id="catBar"></div>
     <div class="quick" id="quickBar">
-      <button class="chip" id="qTodayBtn"><span>☀️</span> Today's page</button>
-      <button class="chip" id="qListBtn"><span>✅</span> Checklist</button>
-      <button class="chip" id="qRemBtn"><span>⏰</span> Reminder</button>
-      <button class="chip" id="qVoiceBtn"><span>🎙</span> Voice note</button>
-      <button class="chip" id="qIdeaBtn"><span>💡</span> Idea</button>
-      <button class="chip" id="qMeetBtn"><span>🗓</span> Meeting</button>
+      <button class="chip" id="qTodayBtn"><img src="icons/sun.webp" alt=""> Today's page</button>
+      <button class="chip" id="qListBtn"><img src="icons/clipboard.webp" alt=""> Checklist</button>
+      <button class="chip" id="qRemBtn"><img src="icons/alarm_clock.webp" alt=""> Reminder</button>
+      <button class="chip" id="qVoiceBtn"><img src="icons/studio_microphone.webp" alt=""> Voice note</button>
+      <button class="chip" id="qPhotoBtn"><img src="icons/camera.webp" alt=""> Photo</button>
+      <button class="chip" id="qIdeaBtn"><img src="icons/light_bulb.webp" alt=""> Idea</button>
+      <button class="chip" id="qMeetBtn"><img src="icons/spiral_calendar.webp" alt=""> Meeting</button>
     </div>
     <div id="notesList" class="notes grid"></div>
     <div id="emptyState" class="empty hidden"></div>
@@ -96,6 +99,7 @@
         <button id="catBtn" class="cat-btn" aria-label="Category"></button>
         <div class="spacer"></div>
         <button class="icon-btn" id="micBtn" title="Voice typing" aria-label="Voice typing">🎙</button>
+        <button class="icon-btn" id="photoBtn" title="Add photo" aria-label="Add photo">📷</button>
         <button class="icon-btn" id="remBtn" title="Reminder" aria-label="Reminder">⏰</button>
         <button class="icon-btn" id="shareBtn" title="Share" aria-label="Share">📤</button>
         <button class="icon-btn" id="modeBtn" title="Read or edit (Ctrl E)" aria-label="Read or edit">👁</button>
@@ -105,6 +109,8 @@
       <div class="ed-scroll" id="edScroll">
         <input id="titleIn" class="title-in" placeholder="Title" autocomplete="off" enterkeyhint="next">
         <div class="ed-meta"><span id="edMeta"></span><span id="edTags" class="ed-tags"></span></div>
+        <div id="smartBar" class="smart-bar hidden"></div>
+        <div id="mediaStrip" class="media-strip hidden"></div>
         <textarea id="bodyIn" class="body-in" placeholder="Start writing… use #tags, - [ ] for checklists, **bold**" spellcheck="true"></textarea>
         <article id="preview" class="preview hidden"></article>
       </div>
@@ -113,6 +119,8 @@
         <button class="btn-small" id="voiceStop">Done</button>
       </div>
       <footer class="toolbar" id="toolbar">
+        <button data-md="photo" title="Add photo">📷</button>
+        <button data-md="rec" title="Record voice note">🎤</button>
         <button data-md="h" title="Heading">H</button>
         <button data-md="b" title="Bold (Ctrl B)"><b>B</b></button>
         <button data-md="i" title="Italic (Ctrl I)"><i>I</i></button>
@@ -133,7 +141,7 @@
     <button data-tab="all" class="on"><span class="t-ico">🗒</span><span>Notes</span></button>
     <button data-tab="reminders"><span class="t-ico">⏰</span><span>Reminders</span></button>
     <button id="fab" class="tab-fab" aria-label="New note"><span>＋</span></button>
-    <button data-tab="drawer"><span class="t-ico">🏷</span><span>Categories</span></button>
+    <button data-tab="cats"><span class="t-ico">🏷</span><span>Categories</span></button>
     <button data-tab="settings"><span class="t-ico">⚙</span><span>Settings</span></button>
   </nav>
 </div>
@@ -148,6 +156,13 @@
     <div id="modalBody" class="modal-body"></div>
   </div>
 </div>
+
+<div id="viewer" class="viewer hidden" role="dialog" aria-label="Photo">
+  <img id="vImg" alt="Photo">
+  <div class="v-bar"><button id="vShare">📤 Share</button><button id="vDel">🗑 Delete</button><button id="vClose">✕ Close</button></div>
+</div>
+<input type="file" id="photoIn" accept="image/*" multiple hidden>
+<input type="file" id="camIn" accept="image/*" capture="environment" hidden>
 
 <div id="toast" class="toast hidden"><span id="toastText"></span><button id="toastBtn" class="link-btn"></button></div>
 

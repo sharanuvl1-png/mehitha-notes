@@ -57,6 +57,15 @@ const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '
 const liveNotes = () => Object.values(db.notes).filter(n => !n.deleted);
 const catOf = n => n?.folder && db.folders[n.folder] && !db.folders[n.folder].deleted ? db.folders[n.folder] : null;
 const catIcon = f => f.emoji || '📁';
+const PIC_ICONS = ["shopping_cart", "briefcase", "light_bulb", "money_bag", "house", "red_heart", "airplane", "books", "stethoscope", "pill", "graduation_cap", "teddy_bear", "birthday_cake", "fork_and_knife_with_plate", "cooking", "running_shoe", "bicycle", "automobile", "laptop", "mobile_phone", "camera", "musical_notes", "artist_palette", "seedling", "potted_plant", "paw_prints", "dog_face", "cat_face", "receipt", "chart_increasing", "credit_card", "bank", "coin", "wrapped_gift", "party_popper", "spiral_calendar", "alarm_clock", "memo", "clipboard", "pushpin", "rocket", "trophy", "star", "sparkles", "hindu_temple", "diya_lamp", "mango", "hot_beverage", "ambulance", "baby_bottle", "basket", "beach_with_umbrella", "bell", "bookmark_tabs", "brain", "bus", "butterfly", "clapper_board", "crown", "desktop_computer", "dollar_banknote", "envelope", "fire", "four_leaf_clover", "fuel_pump", "gem_stone", "globe_showing_asia-australia", "glowing_star", "green_salad", "handbag", "headphone", "hospital", "hourglass_done", "key", "lipstick", "locked", "motor_scooter", "office_building", "open_book", "package", "pencil", "pot_of_food", "puzzle_piece", "rainbow", "red_apple", "school", "shield", "shopping_bags", "soccer_ball", "speech_balloon", "spiral_notepad", "studio_microphone", "sun", "t-shirt", "teacup_without_handle", "television", "tent", "test_tube", "thought_balloon", "toolbox", "train", "video_game", "wrench"];
+const picLabel = k => k.replace(/_/g, ' ');
+// HTML for a category's picture: own photo > picture icon > emoji
+function catPic(f, cls = 'cpic') {
+  if (!f) return '';
+  if (f.cover) return `<span class="${cls} is-photo" data-cover="${f.cover.id}"></span>`;
+  if (f.icon && PIC_ICONS.includes(f.icon)) return `<img class="${cls}" src="icons/${f.icon}.webp" alt="" decoding="async">`;
+  return `<span class="${cls} is-emoji">${catIcon(f)}</span>`;
+}
 const liveFolders = () => Object.values(db.folders).filter(f => !f.deleted).sort((a, b) => a.name.localeCompare(b.name));
 const TAG_RE = /(^|[\s(])#([\p{L}\p{N}_-]{1,40})/gu;
 function tagsOf(n) {
@@ -167,8 +176,9 @@ function renderSidebar() {
   $('#navMain').innerHTML = items.map(([k, ico, label, n]) =>
     `<button data-kind="${k}" class="${view.kind === k ? 'active' : ''}"><span class="n-ico">${ico}</span>${label}<span class="n-count">${n || ''}</span></button>`).join('');
   $('#navFolders').innerHTML = liveFolders().map(f =>
-    `<button data-kind="folder" data-id="${f.id}" class="${view.kind === 'folder' && view.id === f.id ? 'active' : ''}"><span class="n-ico">${catIcon(f)}</span>${esc(f.name)}<span class="n-count">${c.folders[f.id] || ''}</span></button>`).join('') ||
+    `<button data-kind="folder" data-id="${f.id}" class="${view.kind === 'folder' && view.id === f.id ? 'active' : ''}"><span class="n-ico">${catPic(f, 'cpic sm')}</span>${esc(f.name)}<span class="n-count">${c.folders[f.id] || ''}</span></button>`).join('') ||
     '<div class="muted small" style="padding:2px 10px">No categories yet</div>';
+  setTimeout(() => hydrateCovers($('#sidebar')), 0);
   const tags = Object.entries(c.tags).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   $('#navTags').innerHTML = tags.map(([t]) => `<button data-kind="tag" data-id="${esc(t)}" class="${view.kind === 'tag' && view.id === t ? 'active' : ''}">#${esc(t)}</button>`).join('') ||
     '<div class="muted small" style="padding:2px 4px">Type #word in a note</div>';
@@ -204,21 +214,35 @@ function folderMenu(id, x, y) {
 }
 $('#addFolder').onclick = () => categoryModal(null, f => setView('folder', f.id));
 function categoryModal(orig, onDone) {
-  const isNew = !orig; const f = orig ? { ...orig } : { name: '', emoji: CAT_EMOJI[Math.floor(Math.random() * 12)], color: CAT_COLORS[Math.floor(Math.random() * 6)] };
+  const isNew = !orig; const f = orig ? { ...orig } : { name: '', emoji: CAT_EMOJI[Math.floor(Math.random() * 12)], icon: PIC_ICONS[Math.floor(Math.random() * 24)], color: CAT_COLORS[Math.floor(Math.random() * 6)] };
   openModal(isNew ? 'New category' : 'Edit category', `<div class="cat-preview" id="cPrev"></div>
     <div class="field"><label for="cName">Name</label><input id="cName" maxlength="30" value="${esc(f.name)}" placeholder="e.g. Travel, Kids, Health" autocomplete="off"></div>
-    <label class="lbl">Icon</label><div class="emoji-grid" id="cEmo">${CAT_EMOJI.map(e => `<button data-e="${e}">${e}</button>`).join('')}</div>
+    <label class="lbl">Picture</label>
+    <div class="seg pic-tabs" id="cTabs"><button data-t="pics" class="on">🎨 Icons</button><button data-t="photo">📷 My photo</button><button data-t="emoji">🙂 Emoji</button></div>
+    <div class="pic-pane" data-p="pics"><div class="pic-grid" id="cPics">${PIC_ICONS.map(k => `<button data-i="${k}" title="${picLabel(k)}" aria-label="${picLabel(k)}"><img src="icons/${k}.webp" alt="" loading="lazy"></button>`).join('')}</div></div>
+    <div class="pic-pane hidden" data-p="photo"><div class="cover-pick"><span class="cover-prev" id="cCov">🖼</span><div class="cover-btns"><button class="btn-primary" id="cCamBtn">📸 Take a photo</button><button class="btn-secondary" id="cCovBtn">🖼 Choose from gallery</button><button class="link-btn ${f.cover ? '' : 'hidden'}" id="cCovDel">Remove photo</button></div><input type="file" accept="image/*" id="cCovIn" hidden><input type="file" accept="image/*" capture="environment" id="cCamIn" hidden></div></div>
+    <div class="pic-pane hidden" data-p="emoji"><div class="emoji-grid" id="cEmo">${CAT_EMOJI.map(e => `<button data-e="${e}">${e}</button>`).join('')}</div></div>
     <label class="lbl">Colour</label><div class="colors-row" id="cCol">${CAT_COLORS.map(c => `<button class="swatch c-${c}" data-c="${c}" aria-label="${c}"></button>`).join('')}</div>
     <div class="row end"><button class="btn-secondary" id="cCancel">Cancel</button><button class="btn-primary" id="cSave">${isNew ? 'Create' : 'Save'}</button></div>`, b => {
     const upd = () => {
-      $('#cPrev', b).innerHTML = `<span class="cat-chip big c-${f.color}">${f.emoji} ${esc($('#cName', b).value.trim() || 'Category')}</span>`;
-      $$('#cEmo button', b).forEach(x => x.classList.toggle('on', x.dataset.e === f.emoji));
+      $('#cPrev', b).innerHTML = `<span class="cat-tile preview c-${f.color}">${f.cover ? `<span class="tile-img" data-cover="${f.cover.id}"></span>` : `<span class="tile-art">${catPic(f, 'cpic tile')}</span>`}<span class="tile-body"><b>${esc($('#cName', b).value.trim() || 'Category')}</b></span></span>`;
+      $$('#cPics button', b).forEach(x => x.classList.toggle('on', !f.cover && x.dataset.i === f.icon));
+      const cv = $('#cCov', b); cv.textContent = f.cover ? '' : '🖼'; cv.dataset.cover = f.cover ? f.cover.id : ''; cv.removeAttribute('data-ok'); cv.style.backgroundImage = '';
+      $('#cCovDel', b).classList.toggle('hidden', !f.cover); hydrateCovers(b);
+      $$('#cEmo button', b).forEach(x => x.classList.toggle('on', !f.cover && !f.icon && x.dataset.e === f.emoji));
       $$('#cCol button', b).forEach(x => x.classList.toggle('cur', x.dataset.c === f.color));
     };
     upd(); setTimeout(() => $('#cName', b)?.focus(), 50);
     $('#cName', b).oninput = upd;
-    $('#cEmo', b).onclick = e => { const x = e.target.closest('button'); if (x) { f.emoji = x.dataset.e; upd(); } };
+    $('#cEmo', b).onclick = e => { const x = e.target.closest('button'); if (x) { f.emoji = x.dataset.e; f.icon = null; f.cover = null; upd(); } };
+    $('#cPics', b).onclick = e => { const x = e.target.closest('button'); if (x) { f.icon = x.dataset.i; f.cover = null; upd(); } };
+    $('#cTabs', b).onclick = e => { const t = e.target.closest('button')?.dataset.t; if (!t) return; $$('#cTabs button', b).forEach(x => x.classList.toggle('on', x.dataset.t === t)); $$('.pic-pane', b).forEach(p => p.classList.toggle('hidden', p.dataset.p !== t)); };
+    $('#cCamBtn', b).onclick = () => $('#cCamIn', b).click();
+    $('#cCamIn', b).onchange = e => $('#cCovIn', b).onchange(e);
     $('#cCol', b).onclick = e => { const x = e.target.closest('button'); if (x) { f.color = x.dataset.c; upd(); } };
+    $('#cCovBtn', b).onclick = () => $('#cCovIn', b).click();
+    $('#cCovDel', b).onclick = () => { f.cover = null; upd(); };
+    $('#cCovIn', b).onchange = async e => { const file = e.target.files[0]; e.target.value = ''; if (!file) return; const { blob } = await compressImage(file, 800, 0.8); const id = 'm' + uid(); await mPut(id, blob); f.cover = { id, type: 'image', mime: 'image/jpeg' }; tempMedia[id] = f.cover; upd(); };
     $('#cCancel', b).onclick = closeModal;
     const save = () => {
       const name = $('#cName', b).value.trim(); if (!name) { $('#cName', b).focus(); return; }
@@ -230,10 +254,12 @@ function categoryModal(orig, onDone) {
   });
 }
 function seedCategories() {
+  const SEED_ICONS = { 'cat-personal': 'red_heart', 'cat-work': 'briefcase', 'cat-ideas': 'light_bulb', 'cat-shopping': 'shopping_cart', 'cat-money': 'money_bag' };
+  let mig = false; for (const [id, ic] of Object.entries(SEED_ICONS)) { const f = db.folders[id]; if (f && !f.deleted && !f.icon && !f.cover && f.updatedAt === 1) { f.icon = ic; mig = true; } } if (mig) persist();
   if (cfg.seeded) return; cfg.seeded = true; saveCfg();
   if (liveFolders().length) return;
   [['cat-personal', 'Personal', '🙂', 'blue'], ['cat-work', 'Work', '💼', 'purple'], ['cat-ideas', 'Ideas', '💡', 'yellow'], ['cat-shopping', 'Shopping', '🛒', 'green'], ['cat-money', 'Money', '💰', 'teal']]
-    .forEach(([id, name, emoji, color]) => { if (!db.folders[id]) db.folders[id] = { id, name, emoji, color, updatedAt: 1 }; });
+    .forEach(([id, name, emoji, color]) => { if (!db.folders[id]) db.folders[id] = { id, name, emoji, color, icon: SEED_ICONS[id], updatedAt: 1 }; });
   persist();
 }
 function renderCatBar() {
@@ -241,7 +267,7 @@ function renderCatBar() {
   bar.classList.toggle('hidden', !show); if (!show) return;
   const c = counts();
   bar.innerHTML = `<button class="cat-chip ${view.kind === 'all' ? 'on' : ''}" data-cat="">✨ All</button>` +
-    liveFolders().map(f => `<button class="cat-chip c-${f.color || 'grey'} ${view.kind === 'folder' && view.id === f.id ? 'on' : ''}" data-cat="${f.id}">${catIcon(f)} ${esc(f.name)}${c.folders[f.id] ? `<em>${c.folders[f.id]}</em>` : ''}</button>`).join('') +
+    liveFolders().map(f => `<button class="cat-chip c-${f.color || 'grey'} ${view.kind === 'folder' && view.id === f.id ? 'on' : ''}" data-cat="${f.id}">${catPic(f, 'cpic cchip')} ${esc(f.name)}${c.folders[f.id] ? `<em>${c.folders[f.id]}</em>` : ''}</button>`).join('') +
     `<button class="cat-chip add" data-cat="__new" title="New category" aria-label="New category">＋</button>`;
 }
 $('#catBar').addEventListener('click', e => {
@@ -253,11 +279,12 @@ $('#catBar').addEventListener('click', e => {
 $('#catBar').addEventListener('contextmenu', e => { const b = e.target.closest('[data-cat]'); if (!b || !db.folders[b.dataset.cat]) return; e.preventDefault(); folderMenu(b.dataset.cat, e.clientX, e.clientY); });
 function catPicker(n, x, y) {
   openMenu(x, y, [
-    ...liveFolders().map(f => ({ label: `${(n.folder === f.id ? '✓ ' : '')}${catIcon(f)} ${esc(f.name)}`, fn: () => { n.folder = f.id; touch(n); commit(); fillFolderSel(); toast(`Moved to ${f.name}`); } })),
+    ...liveFolders().map(f => ({ label: `${catPic(f, 'cpic sm')} ${esc(f.name)}${n.folder === f.id ? ' <b class="tick">✓</b>' : ''}`, fn: () => { n.folder = f.id; touch(n); commit(); fillFolderSel(); toast(`Moved to ${f.name}`); } })),
     { label: (catOf(n) ? '' : '✓ ') + '📥 No category', fn: () => { n.folder = null; touch(n); commit(); fillFolderSel(); } },
     { sep: true },
     { label: '＋ New category…', fn: () => categoryModal(null, f => { n.folder = f.id; touch(n); commit(); fillFolderSel(); }) }
   ]);
+  hydrateCovers($('#menu'));
 }
 
 // ---------- List ----------
@@ -273,7 +300,7 @@ function filtered() {
   if (k === 'reminders') ns = ns.filter(n => n.remindAt);
   if (query) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    ns = ns.filter(n => { const hay = (n.title + '\n' + n.body + '\n' + (db.folders[n.folder]?.name || '')).toLowerCase(); return words.every(w => hay.includes(w)); });
+    ns = ns.filter(n => { const hay = (n.title + '\n' + n.body + '\n' + (db.folders[n.folder]?.name || '') + '\n' + (n.media || []).map(m => m.text || '').join(' ')).toLowerCase(); return words.every(w => hay.includes(w)); });
   }
   const s = cfg.sort;
   if (k === 'reminders') return ns.sort((a, b) => a.remindAt - b.remindAt);
@@ -310,23 +337,27 @@ function cardHtml(n, i = 0) {
   const snip = plainSnippet(n);
   const taskList = tasks.length ? `<ul class="tasks">${tasks.slice(0, 4).map(t => `<li class="${t.done ? 'done' : ''}"><input type="checkbox" data-line="${t.line}"${t.done ? ' checked' : ''}${n.trashed ? ' disabled' : ''}><span>${hl(t.text.replace(/\*\*|~~|`/g, ''))}</span></li>`).join('')}${tasks.length > 4 ? `<li class="muted">+ ${tasks.length - 4} more</li>` : ''}</ul>` : '';
   const cf = catOf(n);
-  const folder = cf && view.kind !== 'folder' ? `<span class="cat-mini c-${cf.color || 'grey'}">${catIcon(cf)} ${esc(cf.name)}</span>` : '';
+  const folder = cf && view.kind !== 'folder' ? `<span class="cat-mini c-${cf.color || 'grey'}">${catPic(cf, 'cpic xs')} ${esc(cf.name)}</span>` : '';
   const rem = n.remindAt ? `<span class="rem ${n.remindAt <= now() ? 'late' : ''}">⏰ ${fmtRemind(n.remindAt)}${n.repeat ? ' ↻' : ''}</span>` : '';
-  return `<div class="card ${n.color ? 'c-' + n.color : ''} ${n.id === currentId ? 'sel' : ''}" data-id="${n.id}" tabindex="0" style="--i:${Math.min(i, 12)}">
+  const img = (n.media || []).find(m => m.type === 'image'), aud = (n.media || []).filter(m => m.type === 'audio'), nImg = (n.media || []).filter(m => m.type === 'image').length;
+  return `<div class="card ${n.color ? 'c-' + n.color : ''} ${n.id === currentId ? 'sel' : ''} ${img ? 'has-cover' : ''}" data-id="${n.id}" tabindex="0" style="--i:${Math.min(i, 12)}">
+    ${img ? `<div class="cover" data-cover="${img.id}">${nImg > 1 ? `<span class="cover-count">📷 ${nImg}</span>` : ''}</div>` : ''}
     ${n.pinned && !n.trashed ? '<span class="pin">📌</span>' : ''}
     <h3>${hl(displayTitle(n))}</h3>
     ${snip ? `<div class="snip">${hl(snip)}</div>` : ''}${taskList}
-    <div class="foot">${rem}<span>${fmtWhen(n.updatedAt)}</span>${folder}${tags.slice(0, 3).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}${tasks.length ? `<span class="prog"><span class="bar"><i style="width:${Math.round(done / tasks.length * 100)}%"></i></span>${done}/${tasks.length}</span>` : ''}</div>
+    <div class="foot">${rem}${aud.length ? `<span class="aud-badge">🎧 ${fmtDur(aud.reduce((a, m) => a + (m.dur || 0), 0))}</span>` : ''}<span>${fmtWhen(n.updatedAt)}</span>${folder}${tags.slice(0, 3).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}${tasks.length ? `<span class="prog"><span class="bar"><i style="width:${Math.round(done / tasks.length * 100)}%"></i></span>${done}/${tasks.length}</span>` : ''}</div>
   </div>`;
 }
 function renderList() {
   const ns = filtered();
+  if (view.kind === 'cats') return renderCatsPage();
   const titles = { all: 'All notes', pinned: 'Pinned', tasks: 'To-dos', archive: 'Archive', trash: 'Trash', unfiled: 'No category', reminders: 'Reminders' };
   const home = view.kind === 'all' && !query;
   const kickers = { reminders: 'Coming up', pinned: 'Smart list', tasks: 'Smart list', archive: 'Stored away', trash: 'Kept for 30 days', unfiled: 'Smart list', folder: 'Folder', tag: 'Tag', all: 'Search' };
   $('#hero').className = 'hero' + (home ? ' home' : '');
   $('#heroKicker').textContent = home ? todayShort() : (query ? `Results for “${query}”` : kickers[view.kind]);
-  $('#listTitle').textContent = home ? greeting() : view.kind === 'folder' ? (db.folders[view.id] ? catIcon(db.folders[view.id]) + ' ' + db.folders[view.id].name : 'Category') : view.kind === 'tag' ? '#' + view.id : titles[view.kind];
+  $('#heroPic').innerHTML = view.kind === 'folder' && db.folders[view.id] && !query ? catPic(db.folders[view.id], 'cpic hero') : ''; hydrateCovers($('#heroPic'));
+  $('#listTitle').textContent = home ? greeting() : view.kind === 'folder' ? (db.folders[view.id] ? db.folders[view.id].name : 'Category') : view.kind === 'tag' ? '#' + view.id : titles[view.kind];
   $('#listCount').textContent = home ? '' : ns.length ? `${ns.length} note${ns.length > 1 ? 's' : ''}` : '';
   $('#stats').innerHTML = home ? statsHtml() : '';
   $('#capture').classList.toggle('hidden', view.kind === 'trash' || view.kind === 'archive');
@@ -353,8 +384,11 @@ function renderList() {
     : view.kind === 'tasks' ? '<div class="big">✅</div>All to-dos done. Nice!'
     : view.kind === 'reminders' ? '<div class="big">⏰</div>No reminders. Open a note and tap ⏰ to set one.'
     : '<div class="big">📝</div>No notes here yet. Tap ＋ to write one.';
+  hydrateCovers();
 }
 $('#notesList').addEventListener('click', e => {
+  const tile = e.target.closest('.cat-tile');
+  if (tile) { const v = tile.dataset.cat; if (v === '__new') categoryModal(null, f => setView('folder', f.id)); else setView('folder', v); $('#listPane').scrollTop = 0; return; }
   const cb = e.target.closest('input[type=checkbox]');
   const card = e.target.closest('.card'); if (!card) return;
   if (cb) { e.stopPropagation(); toggleTask(card.dataset.id, +cb.dataset.line); if (cb.checked) burst(e.clientX, e.clientY); return; }
@@ -363,6 +397,7 @@ $('#notesList').addEventListener('click', e => {
 });
 $('#notesList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('card')) openNote(e.target.dataset.id); });
 $('#notesList').addEventListener('contextmenu', e => {
+  const tile = e.target.closest('.cat-tile[data-cat]'); if (tile && db.folders[tile.dataset.cat]) { e.preventDefault(); folderMenu(tile.dataset.cat, e.clientX, e.clientY); return; }
   const card = e.target.closest('.card'); if (!card) return;
   e.preventDefault(); noteMenu(card.dataset.id, e.clientX, e.clientY);
 });
@@ -384,6 +419,7 @@ $('#sortBtn').onclick = e => {
 };
 
 function purge(n) { // keep a tombstone so other devices delete it too
+  for (const m of n.media || []) { mDel(m.id); }
   db.notes[n.id] = { id: n.id, deleted: true, updatedAt: now() };
 }
 
@@ -424,7 +460,10 @@ function noteMenu(id, x, y) {
       const s = e.target.closest('.swatch'); if (!s) return false; n.color = s.dataset.color; touch(n); commit(); applyEditorColor(); return true; } },
     { sep: true },
     { label: n.pinned ? '📌 Unpin' : '📌 Pin to top', fn: () => { n.pinned = !n.pinned; touch(n); commit(); updatePinBtn(); } },
+    { label: '✨ Smart sort', fn: () => smartSort(n, true) },
     { label: '🏷 Change category…', fn: () => catPicker(n, x, y) },
+    { label: '📷 Add photo…', fn: () => { if (currentId !== n.id) openNote(n.id); pickPhotos(); } },
+    { label: '🎤 Record voice note', fn: () => recordVoiceNote(n) },
     { label: n.remindAt ? '⏰ Change reminder…' : '⏰ Remind me…', fn: () => reminderModal(n) },
     ...(tasksOf(n).length ? [
       { label: '↺ Untick all items', fn: () => { n.body = n.body.replace(/^(\s*[-*+] )\[[xX]\]/gm, '$1[ ]'); touch(n); commit(); syncEditorBody(n); } },
@@ -471,7 +510,7 @@ function openNote(id, opts = {}) {
   titleIn.value = n.title; bodyIn.value = n.body;
   const ro = !!n.trashed;
   titleIn.readOnly = bodyIn.readOnly = ro;
-  fillFolderSel(); updatePinBtn(); applyEditorColor(); refreshEditorMeta();
+  fillFolderSel(); updatePinBtn(); applyEditorColor(); refreshEditorMeta(); renderMedia(); $('#smartBar').classList.add('hidden');
   setMode(ro ? 'read' : (opts.mode || (n.body.trim() ? 'read' : 'edit')), false);
   $('#app').classList.add('editing');
   if (isMobile() && history.state?.ed !== 1) history.pushState({ ed: 1 }, '');
@@ -487,7 +526,7 @@ function openNote(id, opts = {}) {
 function closeEditor(fromPop) {
   stopVoice();
   const n = db.notes[currentId];
-  if (n && !n.deleted && !n.title.trim() && !n.body.trim()) { delete db.notes[currentId]; persist(); renderSidebar(); renderList(); } // discard empty new note
+  if (n && !n.deleted && !n.title.trim() && !n.body.trim() && !(n.media || []).length) { delete db.notes[currentId]; persist(); renderSidebar(); renderList(); } // discard empty new note
   currentId = null;
   $('#app').classList.remove('editing');
   $('#editor').classList.add('hidden'); $('#noSel').classList.remove('hidden');
@@ -507,7 +546,8 @@ function fillFolderSel() {
   const n = db.notes[currentId]; if (!n) return;
   const f = catOf(n); const b = $('#catBtn');
   b.className = 'cat-btn' + (f ? ' c-' + (f.color || 'grey') : '');
-  b.innerHTML = f ? `${catIcon(f)} ${esc(f.name)} <span class="caret">▾</span>` : `🏷 Category <span class="caret">▾</span>`;
+  b.innerHTML = f ? `${catPic(f, 'cpic sm')} ${esc(f.name)} <span class="caret">▾</span>` : `🏷 Category <span class="caret">▾</span>`;
+  hydrateCovers(b);
   updateRemBtn();
 }
 $('#catBtn').onclick = e => { const n = db.notes[currentId]; if (!n || n.trashed) return; const r = e.currentTarget.getBoundingClientRect(); catPicker(n, r.left, r.bottom + 6); };
@@ -755,7 +795,8 @@ async function unpackNote(s) {
   return JSON.parse(text);
 }
 function shareSheet(n) {
-  const opts = [['wa', '💬', 'WhatsApp'], ['img', '🖼', 'As a picture'], ['link', '🔗', 'Share a link'], ['copy', '📋', 'Copy text'], ['mail', '✉️', 'Email'], ['more', '📤', 'More apps']];
+  const hasPhotos = (n.media || []).some(m => m.type === 'image');
+  const opts = [['wa', '💬', 'WhatsApp'], ['img', '🖼', 'As a picture'], ['link', '🔗', 'Share a link'], ['copy', '📋', 'Copy text'], ['mail', '✉️', 'Email'], ['more', '📤', hasPhotos ? 'With photos' : 'More apps']];
   openModal('Share note', `<p class="muted small" style="margin-top:0">${esc(displayTitle(n))}</p><div class="share-grid">${opts.map(([k, i, l]) => `<button data-s="${k}"><span>${i}</span>${l}</button>`).join('')}</div>
     <p class="muted small">A link opens a read-only copy of this note that the other person can save to their own Mehitha Notes. Your other notes stay private.</p>`, b => {
     $('.share-grid', b).onclick = async e => {
@@ -764,7 +805,12 @@ function shareSheet(n) {
       if (k === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
       else if (k === 'mail') location.href = 'mailto:?subject=' + encodeURIComponent(displayTitle(n)) + '&body=' + encodeURIComponent(text);
       else if (k === 'copy') { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy'); } }
-      else if (k === 'more') { if (navigator.share) { try { await navigator.share({ title: displayTitle(n), text }); } catch {} } else { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch {} } }
+      else if (k === 'more') {
+        const files = [];
+        for (const m of (n.media || []).filter(m => m.type === 'image')) { const bl = await mGet(m.id); if (bl) files.push(new File([bl], m.id + '.jpg', { type: 'image/jpeg' })); }
+        if (navigator.share) { try { if (files.length && navigator.canShare?.({ files })) await navigator.share({ title: displayTitle(n), text, files }); else await navigator.share({ title: displayTitle(n), text }); } catch {} }
+        else { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch {} }
+      }
       else if (k === 'link') {
         const url = location.origin + location.pathname + '#s=' + await packNote(n);
         if (url.length > 8000) { toast('This note is too long for a link. Share it as text or a picture.'); return; }
@@ -930,7 +976,7 @@ function todayNote() {
 $('#qTodayBtn').onclick = todayNote;
 $('#qListBtn').onclick = () => { newNote({ kind: 'list', mode: 'read', focus: 'title' }); };
 $('#qRemBtn').onclick = () => { const n = newNote({ focus: 'title' }); setTimeout(() => reminderModal(n), 120); };
-const voiceNote = () => { newNote({ focus: 'body' }); setTimeout(startVoice, 150); };
+const voiceNote = () => recordVoiceNote(null);
 $('#qVoiceBtn').onclick = voiceNote;
 $('#capMic').onclick = voiceNote;
 $('#qIdeaBtn').onclick = () => newNote({ folder: db.folders['cat-ideas'] && !db.folders['cat-ideas'].deleted ? 'cat-ideas' : undefined, title: '💡 ', body: '**The idea in one line:** \n\n## Why it could work\n- \n\n## Risks\n- \n\n## Next steps\n- [ ] \n\n#idea', focus: 'title' });
@@ -944,7 +990,7 @@ $('#capIn').addEventListener('keydown', e => {
   const n = { id: uid(), title: '', body: isTask ? '- [ ] ' + v.replace(/^(\[\]|\[ \]|todo:?|- \[ \])\s*/i, '') : v, folder: view.kind === 'folder' ? view.id : null, pinned: false, archived: false, trashed: false, color: '', createdAt: t, updatedAt: t };
   db.notes[n.id] = n; e.target.value = ''; commit();
   const c = $(`.card[data-id="${n.id}"]`); c && c.classList.add('pop');
-  toast('Saved ✓', null, ['Open', () => openNote(n.id, { focus: 'body' })]);
+  if (!(cfg.autoSort !== false && smartSort(n, false, v))) toast('Saved ✓', null, ['Open', () => openNote(n.id, { focus: 'body' })]);
 });
 $('#tabbar').addEventListener('click', e => {
   const b = e.target.closest('button[data-tab]'); if (!b) return;
@@ -1002,7 +1048,8 @@ function openModal(title, html, setup) {
   $('#modalTitle').textContent = title; $('#modalBody').innerHTML = html;
   $('#modal').classList.remove('hidden'); setup && setup($('#modalBody'));
 }
-function closeModal() { $('#modal').classList.add('hidden'); $('#modalBody').innerHTML = ''; }
+let modalOnClose = null;
+function closeModal() { const f = modalOnClose; modalOnClose = null; $('#modal').classList.add('hidden'); $('#modalBody').innerHTML = ''; if (f) f(); }
 $('#modalClose').onclick = closeModal;
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 function promptModal(title, val, cb) {
@@ -1106,6 +1153,7 @@ async function syncNow(manual) {
       throw httpErr(r);
     }
     lastErr = ''; syncCfg.lastSync = now(); save(SYNC, syncCfg);
+    uploadMedia().catch(() => {});
     if (manual) toast('All synced');
   } catch (e) {
     lastErr = e.status === 401 ? 'Sync key expired · tap' : e.status === 403 || e.status === 404 ? 'No access to notes repo' : 'Sync failed · will retry';
@@ -1133,7 +1181,7 @@ function afterRemoteChange(editingBefore) {
     const pos = bodyIn.selectionStart;
     titleIn.value = n.title; bodyIn.value = n.body;
     if (focused) bodyIn.setSelectionRange(Math.min(pos, n.body.length), Math.min(pos, n.body.length));
-    fillFolderSel(); updatePinBtn(); applyEditorColor(); refreshEditorMeta(); autoGrow();
+    fillFolderSel(); updatePinBtn(); applyEditorColor(); refreshEditorMeta(); renderMedia(); autoGrow();
     if (modeNow === 'read') renderPreview();
   }
 }
@@ -1266,9 +1314,378 @@ function openSettings(section) {
 }
 function guessRepo() { return 'sharanuvl1-png/mehitha-notes-data'; }
 
+// ---------- Media: photos and voice recordings (IndexedDB, synced as files) ----------
+const fmtDur = s => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const capFirst = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const mediaDB = new Promise((res, rej) => { const r = indexedDB.open('mnotes-media', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function mPut(id, blob) { const d = await mediaDB; return new Promise((res, rej) => { const t = d.transaction('m', 'readwrite'); t.objectStore('m').put(blob, id); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
+async function mGet(id) { try { const d = await mediaDB; return await new Promise(res => { const r = d.transaction('m').objectStore('m').get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }); } catch { return null; } }
+async function mDel(id) { try { const d = await mediaDB; d.transaction('m', 'readwrite').objectStore('m').delete(id); } catch {} }
+const urlCache = new Map(), tempMedia = {};
+function findMedia(id) {
+  for (const n of Object.values(db.notes)) for (const m of n.media || []) if (m.id === id) return m;
+  for (const f of Object.values(db.folders)) if (f.cover && f.cover.id === id) return f.cover;
+  return tempMedia[id] || null;
+}
+async function mediaURL(m) {
+  if (!m) return null;
+  if (urlCache.has(m.id)) return urlCache.get(m.id);
+  let b = await mGet(m.id);
+  if (!b && syncCfg) b = await downloadMedia(m);
+  if (!b) return null;
+  const u = URL.createObjectURL(b); urlCache.set(m.id, u); return u;
+}
+function hydrateCovers(root = document) {
+  $$('[data-cover]', root).forEach(el => {
+    const id = el.dataset.cover; if (!id || el.dataset.ok === id) return;
+    el.dataset.ok = id; const m = findMedia(id); if (!m) return;
+    mediaURL(m).then(u => { if (u) { el.style.backgroundImage = `url("${u}")`; el.classList.add('loaded'); } });
+  });
+}
+async function compressImage(file, max = 1400, q = 0.78) {
+  let img = null;
+  try { img = await createImageBitmap(file); } catch {}
+  if (!img) img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  const sc = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+  return { blob, w: c.width, h: c.height };
+}
+let photoForNew = false;
+function pickPhotos(forNew, anchor) {
+  photoForNew = !!forNew;
+  if (!isMobile()) { $('#photoIn').click(); return; }
+  const r = (anchor || document.body).getBoundingClientRect();
+  openMenu(r.left, r.bottom + 6, [
+    { label: '📸 Take a photo', fn: () => $('#camIn').click() },
+    { label: '🖼 Choose from gallery', fn: () => $('#photoIn').click() }
+  ]);
+}
+async function addImages(n, files, quiet) {
+  let added = 0;
+  for (const f of files) {
+    if (!/^image\//.test(f.type)) continue;
+    try {
+      const { blob, w, h } = await compressImage(f);
+      const m = { id: 'm' + uid(), type: 'image', mime: 'image/jpeg', w, h, size: blob.size, at: now() };
+      await mPut(m.id, blob); (n.media = n.media || []).push(m); added++;
+    } catch { toast('Could not read that picture'); }
+  }
+  if (!added) return;
+  touch(n); commit(); if (n.id === currentId) renderMedia();
+  if (!quiet) toast(added > 1 ? `📷 ${added} photos added` : '📷 Photo added');
+}
+async function audioDuration(blob) {
+  return new Promise(res => { const a = new Audio(); a.preload = 'metadata'; a.onloadedmetadata = () => res(isFinite(a.duration) ? a.duration : 0); a.onerror = () => res(0); a.src = URL.createObjectURL(blob); setTimeout(() => res(0), 3000); });
+}
+function removeMedia(n, id) {
+  n.media = (n.media || []).filter(m => m.id !== id); mDel(id); urlCache.delete(id);
+  if (playingId === id) { player.pause(); playingId = null; }
+  touch(n); commit(); renderMedia();
+}
+
+// Editor media strip
+function renderMedia() {
+  const n = db.notes[currentId]; const box = $('#mediaStrip'); const ms = n?.media || [];
+  box.classList.toggle('hidden', !ms.length); if (!ms.length) { box.innerHTML = ''; return; }
+  const imgs = ms.filter(m => m.type === 'image'), auds = ms.filter(m => m.type === 'audio');
+  box.innerHTML = (imgs.length ? `<div class="m-grid n${Math.min(imgs.length, 4)}">${imgs.map(m => `<button class="m-img" data-m="${m.id}" aria-label="Open photo"><span class="m-ph" data-cover="${m.id}"></span></button>`).join('')}</div>` : '') +
+    auds.map(m => `<div class="m-aud" data-m="${m.id}"><div class="m-row"><button class="m-play" aria-label="Play">▶</button><div class="m-wave"><i></i></div><span class="m-dur">${fmtDur(m.dur)}</span>${n.trashed ? '' : '<button class="m-del" aria-label="Delete recording">✕</button>'}</div>${m.text ? `<div class="m-text">“${esc(m.text)}”</div>` : m.name ? `<div class="m-text">${esc(m.name)}</div>` : ''}</div>`).join('');
+  hydrateCovers(box);
+}
+const player = new Audio(); let playingId = null;
+player.addEventListener('timeupdate', () => {
+  const row = $(`.m-aud[data-m="${playingId}"]`); if (!row) return;
+  const m = findMedia(playingId); const total = isFinite(player.duration) && player.duration ? player.duration : (m?.dur || 0);
+  if (total) $('.m-wave i', row).style.width = Math.min(100, player.currentTime / total * 100) + '%';
+  $('.m-dur', row).textContent = fmtDur(player.currentTime);
+});
+player.addEventListener('ended', () => {
+  const row = $(`.m-aud[data-m="${playingId}"]`);
+  if (row) { $('.m-play', row).textContent = '▶'; $('.m-wave i', row).style.width = '0'; $('.m-dur', row).textContent = fmtDur(findMedia(playingId)?.dur); }
+  playingId = null;
+});
+async function togglePlay(id) {
+  const btn = $(`.m-aud[data-m="${id}"] .m-play`);
+  if (playingId === id && !player.paused) { player.pause(); if (btn) btn.textContent = '▶'; return; }
+  const u = await mediaURL(findMedia(id)); if (!u) { toast('This recording has not reached this device yet'); return; }
+  if (playingId !== id) { $$('.m-play').forEach(b => b.textContent = '▶'); player.src = u; playingId = id; }
+  try { await player.play(); if (btn) btn.textContent = '❚❚'; } catch { toast('Could not play this recording here'); }
+}
+function openViewer(id) {
+  const v = $('#viewer'); v.dataset.m = id; $('#vImg').removeAttribute('src');
+  mediaURL(findMedia(id)).then(u => { if (u) $('#vImg').src = u; });
+  v.classList.remove('hidden');
+}
+function closeViewer() { $('#viewer').classList.add('hidden'); }
+
+// ---------- Voice notes: record audio + live transcript ----------
+async function recordVoiceNote(target) {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('Recording is not supported in this browser. Use Chrome.'); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { toast('Microphone permission is blocked. Allow it in the browser settings.'); return; }
+  stopVoice();
+  const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  const mr = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : {});
+  const chunks = []; mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  let transcript = '', interim = '', sr = null, live = true, srBroken = false; const t0 = now();
+  const upd = () => { const el = $('#rcLive'); if (el) el.textContent = (transcript + ' ' + interim).trim() || (srBroken ? 'Recording… (live text is not available while recording on this device)' : 'Listening… speak naturally'); };
+  if (SR) {
+    const run = () => {
+      sr = new SR(); sr.lang = cfg.lang || 'en-IN'; sr.interimResults = true; sr.continuous = !isAndroid;
+      sr.onresult = ev => { interim = ''; for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; if (r.isFinal) transcript += (transcript ? ' ' : '') + r[0].transcript.trim(); else interim += r[0].transcript; } upd(); };
+      sr.onerror = ev => { if (/audio-capture|not-allowed|service-not-allowed|network/.test(ev.error)) { srBroken = true; live = false; upd(); } };
+      sr.onend = () => { if (live) { try { run(); } catch {} } };
+      try { sr.start(); } catch {}
+    };
+    run();
+  } else srBroken = true;
+  mr.start(1000);
+  let timer;
+  const finish = async save => {
+    clearInterval(timer); live = false; try { sr && sr.stop(); } catch {}
+    await new Promise(r => { if (mr.state === 'inactive') return r(); mr.onstop = r; try { mr.stop(); } catch { r(); } });
+    stream.getTracks().forEach(t => t.stop());
+    modalOnClose = null; closeModal();
+    if (!save) return;
+    await new Promise(r => setTimeout(r, 400));
+    const text = speechFix(capFirst((transcript + ' ' + interim).trim()));
+    const dur = (now() - t0) / 1000;
+    const blob = new Blob(chunks, { type: (mr.mimeType || mime || 'audio/webm').split(';')[0] });
+    const m = { id: 'm' + uid(), type: 'audio', mime: blob.type, dur, size: blob.size, at: now(), text };
+    await mPut(m.id, blob);
+    let n = target && db.notes[target.id] && !db.notes[target.id].deleted ? db.notes[target.id] : null;
+    if (!n) { n = newNote({ mode: 'read', focus: null }); n.title = ''; }
+    (n.media = n.media || []).push(m);
+    if (text) n.body = (n.body.trim() ? n.body.replace(/\s*$/, '') + '\n\n' : '') + text;
+    if (!n.title.trim() && !text) n.title = '🎧 Voice note · ' + new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+    touch(n); commit();
+    if (currentId === n.id) { titleIn.value = n.title; syncEditorBody(n); renderMedia(); } else openNote(n.id, { mode: 'read' });
+    if (text && cfg.autoSort !== false && !(target && n.body.length > text.length + 2)) smartSort(n, false, text);
+    else toast('🎧 Voice note saved');
+  };
+  openModal('🎙 Voice note', `<div class="rec-sheet">
+      <div class="rec-orb"><span>🎙</span></div>
+      <div class="rec-time" id="rcTime">0:00</div>
+      <div class="rec-live" id="rcLive">Listening… speak naturally</div>
+      <p class="muted small">Try “buy milk, eggs and bread” or “remind me tomorrow at 9 to call the bank”. I'll turn it into a checklist, category or reminder.</p>
+      <div class="row center"><button class="btn-secondary" id="rcCancel">Cancel</button><button class="btn-primary" id="rcStop">■ Stop and save</button></div>
+    </div>`, b => {
+    $('#rcCancel', b).onclick = () => finish(false);
+    $('#rcStop', b).onclick = () => finish(true);
+  });
+  modalOnClose = () => finish(false);
+  timer = setInterval(() => { const sec = (now() - t0) / 1000; const el = $('#rcTime'); if (el) el.textContent = fmtDur(sec); if (sec >= 900) finish(true); }, 500);
+}
+
+// ---------- Smart sort: text → category, checklist, reminder ----------
+const CAT_WORDS = {
+  'cat-shopping': 'buy|purchase|grocer|milk|eggs|bread|rice|atta|dal|sugar|oil|vegetables|veggies|fruits|onions?|tomato|paneer|amazon|flipkart|shop|shopping|market|supermarket|blinkit|zepto|bigbasket',
+  'cat-work': 'meeting|office|client|project|deadline|team|manager|email|presentation|report|review|standup|stakeholder|appraisal|hiring|interview|ops|escalation|work',
+  'cat-ideas': 'idea|what if|concept|brainstorm|startup|business plan|could build|app for',
+  'cat-money': 'pay|paid|bill|emi|rent|salary|invest|sip|stocks?|shares|loan|bank|upi|rupees|lakh|crore|budget|expense|insurance|tax|credit card|fd|mutual fund',
+  'cat-personal': 'family|kids|daughter|son|wife|husband|mom|mum|dad|amma|appa|birthday|anniversary|doctor|dentist|health|gym|school|home|trip|holiday'
+};
+const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, ten: 10, fifteen: 15, twenty: 20, thirty: 30, half: 0.5 };
+function parseWhen(text) {
+  const t = ' ' + text.toLowerCase().replace(/(\d)\.(\d\d)/g, '$1:$2').replace(/\b([ap])\.m\.?/g, '$1m') + ' ';
+  const nd = new Date(); let at = null;
+  const m = t.match(/\bin (\d+|an?|one|two|three|four|five|six|ten|fifteen|twenty|thirty|half an?) (min(?:ute)?s?|hours?|hrs?|days?)\b/);
+  if (m) {
+    const q = /^\d/.test(m[1]) ? +m[1] : NUMW[m[1].split(' ')[0]];
+    at = now() + q * (m[2][0] === 'm' ? 6e4 : m[2][0] === 'h' ? 36e5 : 864e5);
+  } else {
+    let day = null;
+    if (/\bday after tomorrow\b/.test(t)) day = 2; else if (/\btomorrow\b/.test(t)) day = 1; else if (/\b(today|tonight|this evening|this afternoon|this morning)\b/.test(t)) day = 0;
+    const dn = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const dm = t.match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+    if (day === null && dm) day = (dn.indexOf(dm[1]) - nd.getDay() + 7) % 7 || 7;
+    if (day === null && /\bweekend\b/.test(t)) day = (6 - nd.getDay() + 7) % 7 || 7;
+    if (day === null && /\bnext week\b/.test(t)) day = (1 - nd.getDay() + 7) % 7 || 7;
+    let h = null, mi = 0;
+    const tm = t.match(/\b(\d{1,2})(?::(\d{2}))? ?(am|pm)\b/) || t.match(/\b(?:at|by|around) (\d{1,2})(?::(\d{2}))?\b(?! ?(?:items?|kg|rupees|minutes?|hours?|days?|percent|%))/);
+    if (tm) { h = +tm[1]; mi = +(tm[2] || 0); const ap = tm[3]; if (ap === 'pm' && h < 12) h += 12; if (ap === 'am' && h === 12) h = 0; if (!ap && h >= 1 && h <= 7) h += 12; if (h > 23 || mi > 59) h = null; }
+    if (h === null) { if (/\bmorning\b/.test(t)) h = 9; else if (/\bafternoon\b/.test(t)) h = 14; else if (/\bevening\b/.test(t)) h = 18; else if (/\b(tonight|night)\b/.test(t)) h = 21; }
+    if (day === null && h === null) return null;
+    if (day === null) day = 0; if (h === null) h = 9;
+    const d = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate() + day, h, mi);
+    if (d.getTime() <= now()) { if (day === 0) d.setDate(d.getDate() + 1); else return null; }
+    at = d.getTime();
+  }
+  let what = '';
+  const w = text.match(/\bremind me (?:to|about|that) (.+)/i) || text.match(/\b(?:to|about) ((?:call|pay|buy|send|book|check|email|meet|pick|take|get|go|finish|submit|renew|order|collect|visit|wish|reply|transfer)\b.+)/i) || text.match(/\bdon'?t forget (?:to )?(.+)/i);
+  if (w) what = w[1].replace(/\s+(?:tomorrow|today|tonight|day after tomorrow|at \d.*|by \d.*|on \w+day.*|in (?:\d+|an?|half).*|next week.*|this (?:morning|evening|afternoon|weekend).*|(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\.?).*)$/i, '').replace(/[.,!]+$/, '').trim();
+  return { at, what };
+}
+function parseItems(text) {
+  let t = text.replace(/\n+/g, ', ').trim();
+  const trigger = /\b(buy|get|need|bring|pick up|grocer|groceries|shopping|list|to ?do|todo|tasks?|pack|items?)\b/i.test(t);
+  t = t.replace(/^.*?\b(?:shopping list|to ?do list|grocery list|packing list|list|need to buy|have to buy|i need|we need|need to|buy|get|pick up|bring|pack)\b\s*(?:is|are|:|-)?\s*/i, '');
+  const parts = t.split(/\s*(?:,|;|\band then\b|\bthen\b|\band also\b|\balso\b|\band\b|\bnext item\b|\bplus\b|\n)\s*/i)
+    .map(x => x.trim().replace(/^(?:some|a few|a|an|to|the|and)\s+/i, '').replace(/[.!?]+$/, '').trim())
+    .filter(x => x && x.split(/\s+/).length <= 7);
+  if (parts.length < 2 || (!trigger && parts.length < 3)) return [];
+  return parts.map(capFirst);
+}
+function analyzeText(text, manual) {
+  const t = text.toLowerCase(); const out = {};
+  let best = null, score = 0;
+  for (const f of liveFolders()) {
+    let sc = 0; const words = CAT_WORDS[f.id];
+    if (words) sc += (t.match(new RegExp('(?:^|[^a-z])(?:' + words + ')', 'g')) || []).length;
+    const nm = f.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (nm.length > 2 && new RegExp('(^|[^a-z])' + nm + '([^a-z]|$)').test(t)) sc += 2;
+    if (sc > score) { score = sc; best = f; }
+  }
+  if (best) out.cat = best;
+  const strong = manual || /remind|don'?t forget|alarm|\b\d{1,2}(:\d{2})? ?([ap]\.?m)\b|\b(at|by) \d{1,2}\b/.test(t);
+  if (strong) { const r = parseWhen(text); if (r) out.remind = r; }
+  if (t.split(/\s+/).length <= 60 && !out.remind) {
+    const items = parseItems(text);
+    if (items.length >= 2) { out.items = items; if (/\b(buy|grocer|shopping|milk|vegetables|market)\b/.test(t)) out.listTitle = 'Shopping list'; else if (/\bpack/.test(t)) out.listTitle = 'Packing list'; }
+  }
+  return out;
+}
+function smartSort(n, manual, srcText) {
+  const text = srcText || [n.title, n.body, ...(n.media || []).map(m => m.text || '')].join('\n');
+  const a = analyzeText(text, manual); const done = []; const before = JSON.parse(JSON.stringify(n));
+  if (a.cat && n.folder !== a.cat.id && (!catOf(n) || manual)) { n.folder = a.cat.id; done.push(`${catIcon(a.cat)} ${a.cat.name}`); }
+  if (a.items && !tasksOf(n).length) {
+    n.body = a.items.map(x => '- [ ] ' + x).join('\n'); n.kind = 'list';
+    if (!n.title.trim()) n.title = a.listTitle || (a.cat ? a.cat.name + ' list' : 'To-do list');
+    done.push(`☑ ${a.items.length} items`);
+  }
+  if (a.remind && !n.remindAt) {
+    n.remindAt = a.remind.at; n.remindFiredAt = null;
+    if (!n.title.trim() && a.remind.what) n.title = capFirst(a.remind.what);
+    done.push('⏰ ' + fmtRemind(a.remind.at)); askNotify();
+  }
+  if (!done.length) { if (manual) toast('Nothing to sort here. Try words like “buy”, “remind me” or a time.'); return false; }
+  touch(n); commit();
+  if (n.id === currentId) { titleIn.value = n.title; syncEditorBody(n); fillFolderSel(); }
+  toast('✨ ' + done.join(' · '), () => {
+    for (const k of Object.keys(n)) delete n[k]; Object.assign(n, before); touch(n); commit();
+    if (n.id === currentId) { titleIn.value = n.title; syncEditorBody(n); fillFolderSel(); renderMedia(); }
+  });
+  return true;
+}
+
+// ---------- Categories page ----------
+function renderCatsPage() {
+  $('#hero').className = 'hero'; $('#heroPic').innerHTML = ''; $('#heroKicker').textContent = 'Organise'; $('#listTitle').textContent = 'Categories';
+  $('#listCount').textContent = ''; $('#stats').innerHTML = '';
+  ['#capture', '#quickBar', '#catBar', '#upNext', '#emptyTrash', '#emptyState'].forEach(q => $(q).classList.add('hidden'));
+  $$('#tabbar [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === 'cats'));
+  const c = counts(); const list = $('#notesList'); list.className = 'notes cats';
+  list.innerHTML = `<div class="cat-tiles">${liveFolders().map(f => {
+    const recent = liveNotes().filter(n => n.folder === f.id && !n.trashed && !n.archived).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 2);
+    return `<button class="cat-tile c-${f.color || 'grey'}" data-cat="${f.id}">
+      ${f.cover ? `<span class="tile-img" data-cover="${f.cover.id}"></span>` : `<span class="tile-art">${catPic(f, 'cpic tile')}</span>`}
+      <span class="tile-body"><b>${esc(f.name)}</b><small>${c.folders[f.id] || 0} note${c.folders[f.id] === 1 ? '' : 's'}</small>${recent.map(n => `<em>${esc(displayTitle(n))}</em>`).join('')}</span></button>`;
+  }).join('')}<button class="cat-tile add" data-cat="__new"><span class="tile-art"><span class="cpic tile is-emoji">＋</span></span><span class="tile-body"><b>New category</b><small>Icon, colour or photo</small></span></button></div>
+  <p class="muted small" style="text-align:center;margin-top:14px">Long-press a category to edit it or add a photo.</p>`;
+  hydrateCovers(list);
+}
+
+// ---------- Media sync (files in the private notes repo) ----------
+const UPKEY = 'mnotes.up'; const uploaded = new Set(load(UPKEY, []));
+const extOf = m => /jpe?g/.test(m.mime) ? 'jpg' : /png/.test(m.mime) ? 'png' : /ogg|opus/.test(m.mime) ? 'ogg' : /mp4|m4a|aac/.test(m.mime) ? 'm4a' : /mpeg|mp3/.test(m.mime) ? 'mp3' : 'webm';
+const mediaPath = m => `media/${m.id}.${extOf(m)}`;
+const blobToB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(b); });
+function allMedia() {
+  const out = [];
+  for (const n of liveNotes()) if (!n.trashed) for (const m of n.media || []) out.push(m);
+  for (const f of liveFolders()) if (f.cover) out.push(f.cover);
+  return out;
+}
+let uploading = false;
+async function uploadMedia() {
+  if (!syncCfg || uploading) return; uploading = true;
+  try {
+    for (const m of allMedia()) {
+      if (uploaded.has(m.id)) continue;
+      const b = await mGet(m.id); if (!b) continue;
+      if (b.size > 20e6) continue;
+      const r = await gh(`/repos/${syncCfg.repo}/contents/${mediaPath(m)}`, { method: 'PUT', body: JSON.stringify({ message: 'Add media', content: await blobToB64(b) }) });
+      if (r.ok || r.status === 422) { uploaded.add(m.id); save(UPKEY, [...uploaded]); } else break;
+    }
+  } finally { uploading = false; }
+}
+async function downloadMedia(m) {
+  try {
+    const r = await fetch(`${API}/repos/${syncCfg.repo}/contents/${mediaPath(m)}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw', Authorization: 'Bearer ' + syncCfg.token, 'X-GitHub-Api-Version': '2022-11-28' } });
+    if (!r.ok) return null;
+    const b = new Blob([await r.arrayBuffer()], { type: m.mime });
+    await mPut(m.id, b); uploaded.add(m.id); save(UPKEY, [...uploaded]); return b;
+  } catch { return null; }
+}
+
+// ---------- Receive photos / voice messages shared from other apps ----------
+async function receiveShared() {
+  try {
+    const c = await caches.open('mnotes-share'); const keys = await c.keys(); if (!keys.length) return;
+    let meta = {}; const files = [];
+    for (const k of keys) {
+      const r = await c.match(k);
+      if (k.url.endsWith('/__share/meta')) meta = await r.json();
+      else files.push({ blob: await r.blob(), name: decodeURIComponent(r.headers.get('X-Name') || 'file'), type: (r.headers.get('Content-Type') || '').split(';')[0] });
+      await c.delete(k);
+    }
+    const text = [meta.text, meta.url].filter(Boolean).join('\n').trim();
+    const n = newNote({ title: meta.title || '', body: text, mode: 'read', focus: null });
+    const isAudio = f => /^audio\//.test(f.type) || /\.(ogg|opus|m4a|mp3|aac|wav|amr)$/i.test(f.name);
+    const imgs = files.filter(f => /^image\//.test(f.type)), auds = files.filter(isAudio);
+    if (imgs.length) await addImages(n, imgs.map(f => new File([f.blob], f.name, { type: f.type })), true);
+    for (const f of auds) {
+      const type = /^audio\//.test(f.type) ? f.type : /\.(ogg|opus)$/i.test(f.name) ? 'audio/ogg' : /\.mp3$/i.test(f.name) ? 'audio/mpeg' : 'audio/mp4';
+      const blob = new Blob([f.blob], { type }); const id = 'm' + uid();
+      await mPut(id, blob); (n.media = n.media || []).push({ id, type: 'audio', mime: type, dur: await audioDuration(blob), size: blob.size, at: now(), name: f.name });
+    }
+    if (!n.title.trim()) n.title = auds.length ? '🎧 Voice message' : imgs.length ? '📷 Photo' : '';
+    touch(n); commit(); openNote(n.id, { mode: 'read' });
+    if (!(text && cfg.autoSort !== false && smartSort(n, false, text))) toast('Saved. Tap the category button to file it.');
+  } catch { toast('Could not read the shared item'); }
+}
+
+function setupMediaUi() {
+  $('#photoBtn').onclick = e => { const n = db.notes[currentId]; if (n && !n.trashed) pickPhotos(false, e.currentTarget); };
+  $('#capCam').onclick = e => pickPhotos(true, e.currentTarget);
+  $('#qPhotoBtn').onclick = e => pickPhotos(true, e.currentTarget);
+  $('#camIn').onchange = e => $('#photoIn').onchange(e);
+  $('#photoIn').onchange = e => {
+    const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+    let n = db.notes[currentId];
+    if (photoForNew || !n) n = newNote({ mode: 'read', focus: null });
+    photoForNew = false; addImages(n, files);
+  };
+  $('#toolbar').addEventListener('click', e => {
+    const k = e.target.closest('button')?.dataset.md; const n = db.notes[currentId]; if (!n || n.trashed) return;
+    if (k === 'photo') pickPhotos(false, e.target.closest('button')); else if (k === 'rec') recordVoiceNote(n);
+  });
+  $('#mediaStrip').addEventListener('click', e => {
+    const n = db.notes[currentId]; if (!n) return;
+    const img = e.target.closest('.m-img'); if (img) return openViewer(img.dataset.m);
+    const aud = e.target.closest('.m-aud'); if (!aud) return;
+    if (e.target.closest('.m-del')) return confirmModal('Delete this recording?', 'The audio will be removed from this note on all devices.', 'Delete', () => removeMedia(n, aud.dataset.m));
+    togglePlay(aud.dataset.m);
+  });
+  $('#vClose').onclick = closeViewer;
+  $('#viewer').addEventListener('click', e => { if (e.target.id === 'viewer') closeViewer(); });
+  $('#vDel').onclick = () => { const n = db.notes[currentId]; const id = $('#viewer').dataset.m; closeViewer(); if (n) confirmModal('Delete this photo?', 'It will be removed from this note on all devices.', 'Delete', () => removeMedia(n, id)); };
+  $('#vShare').onclick = async () => { const b = await mGet($('#viewer').dataset.m); if (!b) return; const f = new File([b], 'photo.jpg', { type: 'image/jpeg' }); if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} } else { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'photo.jpg'; a.click(); } };
+  bodyIn.addEventListener('paste', e => { const fs = [...(e.clipboardData?.files || [])].filter(f => /^image\//.test(f.type)); if (fs.length) { e.preventDefault(); addImages(db.notes[currentId], fs); } });
+  const pane = $('#editorPane');
+  pane.addEventListener('dragover', e => { if ([...e.dataTransfer.items].some(i => i.kind === 'file')) { e.preventDefault(); pane.classList.add('drop'); } });
+  pane.addEventListener('dragleave', () => pane.classList.remove('drop'));
+  pane.addEventListener('drop', e => { pane.classList.remove('drop'); const fs = [...e.dataTransfer.files].filter(f => /^image\//.test(f.type)); if (fs.length && db.notes[currentId]) { e.preventDefault(); addImages(db.notes[currentId], fs); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#viewer').classList.contains('hidden')) closeViewer(); }, true);
+}
+
 // ---------- Boot ----------
 applyTheme();
-cleanup(); persist();
+cleanup(); persist(); setupMediaUi();
 seedCategories();
 renderSidebar(); renderList(); syncLabel();
 readLinkFromHash(); openSharedFromHash(); checkReminders();
@@ -1279,6 +1696,7 @@ if (syncCfg) syncNow(false);
   if ([...p.keys()].length) history.replaceState(null, '', location.pathname + location.hash);
   const shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean);
   if (shared.length) newNote({ title: p.get('title') || '', body: [p.get('text'), p.get('url')].filter(Boolean).join('\n'), focus: 'body' });
+  else if (p.has('share')) receiveShared();
   else if (p.get('note') && db.notes[p.get('note')]) openNote(p.get('note'));
   else if (p.has('voice')) voiceNote();
   else if (p.has('today')) todayNote();
